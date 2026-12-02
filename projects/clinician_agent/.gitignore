@@ -1,0 +1,16 @@
+# Keep local raw data, caches, checkpoints, conversations, and secrets out of git
+raw_data/
+processed_data/
+outputs/
+eval_results/
+logs/
+conversations/
+scratch/
+*.parquet
+*.arrow
+*.pt
+*.bin
+*.safetensors
+*.gguf
+*.env
+.env*

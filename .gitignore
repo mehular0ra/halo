@@ -114,3 +114,11 @@ keys/
 
 # Halo Competition: raw agent sessions stay out of git; the manifest says where the redacted archive goes
 /trajectories/
+
+# Strict project policy: never commit chat conversations, transcripts, or scratch brainstorming
+conversations/
+*conversation*
+*transcript*
+scratch/
+*.secret
+

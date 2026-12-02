@@ -5,41 +5,42 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## Track
 
-- Track: <!-- for example opt-gemma or ft-gpt-oss -->
-- Model: <!-- its Hub ID, for example openai/gpt-oss-20b: the same value as extra.model in submission.yaml -->
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Track: `ft-gemma`
+- Model: `google/gemma-4-26B-A4B-it`
+- Category (optimization tracks): N/A (post-training track)
+- Reference row (optimization tracks): N/A (post-training track)
+- Best-use tracks: `white-circle`, `firecrawl`, `modal`, `baseten`, `nebius`, `openrouter`, `lovable`
+- Team lead: `@mehular0ra`
+- Branch of the public fork that holds the final code: `work`
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+OpenClinician post-trains `google/gemma-4-26B-A4B-it` with Halo 1.3.0 (Stage 1 LoRA SFT followed by Stage 2 Async Environmental GRPO with White Circle full-trajectory clinical safety policies) to turn a general-purpose MoE model into an interactive telemedicine clinician agent. Rather than answering static multiple-choice questions, the agent actively gathers missing patient history, orders targeted labs/exams, inspects structured multimodal imaging reports, screens life-threatening red flags, and outputs calibrated ESI 1–5 triage and management plans.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+_Pending measured 3-seed baseline and post-trained evaluation runs._
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+# Pending finalized one-command eval and training launch lines once datasets and runs complete.
+PYTHONPATH=. pytest projects/clinician_agent/tests -v
 ```
-
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+- Halo 1.3.0 (`whitecircle/halo`, `competition` branch)
+- `google/gemma-4-26B-A4B-it` (Apache-2.0)
+- Prior author triage safety scoring design (`clinical-triage-env`)
+- Open-license medical data sources (`ncbi/Open-Patients`, `FreedomIntelligence/PubMedVision`, `TsinghuaC3I/MedXpertQA`, `openai/healthbench`, `SamuelSchmidgall/AgentClinic`) — exact versions and splits will be pinned upon dataset publication.
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+_Pending post-training evaluation and general-capability regression audit._
 
 ## Acknowledgment
 
 <!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
 
-- Rules read and accepted by: <!-- @github-handle, YYYY-MM-DD -->
+- Rules read and accepted by: `@mehular0ra`, 2026-12-01 (teammates' handles and dates to be added upon onboarding)
