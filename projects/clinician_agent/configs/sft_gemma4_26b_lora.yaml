@@ -12,13 +12,13 @@ assistant_message_template: "<|turn>model\n"
 pad_token: <pad>
 
 # --- Dataset (replace with team HuggingFace repo once Stage 1 SFT traces are published) ---
-# When rows carry native tool schemas, set `tools_field: tools` so the Gemma 4 template renders tool
-# declarations into the system turn identically to Stage 2 Environmental GRPO.
+# Upload separate disjoint `train` and `validation` splits (from build_datasets.py) and leave
+# `test_size` unset so Halo does not concatenate and re-split them (halo/data/sources/loading.py:172).
+# `tools_field: tools` (JSON-serialized string column) renders native Gemma 4 tool declarations.
 dataset:
 - your-hf-org/openclinician-sft-v1
 conversation_field: messages
 tools_field: tools
-test_size: 0.05
 
 # --- Parallelism ---
 expert_parallel_size: 1

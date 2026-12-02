@@ -1,0 +1,334 @@
+"""End-to-end deterministic unit tests for all v2.1 evaluation harness modules (incl. HF Gemma 4 parser & general regression)."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from projects.clinician_agent.data.encounter_generator import generate_encounters
+from projects.clinician_agent.eval.client import (
+    ChatMessageResponse,
+    parse_gemma4_args,
+    parse_gemma4_generation,
+    prepare_messages_for_gemma4_template,
+    resolve_gemma4_eos_token_ids,
+)
+from projects.clinician_agent.eval.eval_care_bench import evaluate_care_bench, parse_care_action
+from projects.clinician_agent.eval.eval_external_mcq import evaluate_mcq_benchmark, parse_mcq_choice
+from projects.clinician_agent.eval.eval_general_regression import (
+    evaluate_general_regression,
+    parse_gsm8k_gold,
+    parse_gsm8k_prediction,
+)
+from projects.clinician_agent.eval.eval_healthbench_pro import (
+    evaluate_healthbench_items,
+    parse_judge_verdicts,
+    score_rubric_verdicts,
+)
+from projects.clinician_agent.eval.eval_medqa_nota import evaluate_medqa_nota, parse_nota_response
+from projects.clinician_agent.eval.eval_openclinician import evaluate_openclinician, run_single_episode
+
+
+class _ScriptedClient:
+    def __init__(self, fn) -> None:
+        self._fn = fn
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float = 0.0,
+        max_tokens: int = 4096,
+        seed: int | None = None,
+        extra_body: dict[str, Any] | None = None,
+    ) -> ChatMessageResponse:
+        return self._fn(messages, tools=tools, seed=seed)
+
+
+def test_gemma4_local_hf_template_prep_eos_and_tool_parser() -> None:
+    # BLOCK-5: deserialize tool_calls[].function.arguments strings to dicts before Gemma 4 template!
+    msgs = [
+        {"role": "user", "content": "Hello"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "ask_patient", "arguments": '{"question": "Any fever?"}'},
+                }
+            ],
+        },
+    ]
+    prepped = prepare_messages_for_gemma4_template(msgs)
+    assert isinstance(prepped[1]["tool_calls"][0]["function"]["arguments"], dict)
+    assert prepped[1]["tool_calls"][0]["function"]["arguments"]["question"] == "Any fever?"
+    assert isinstance(msgs[1]["tool_calls"][0]["function"]["arguments"], str)
+
+    # BLOCK-R2-1: EOS union MUST include generation_config, tokenizer, <turn|>, AND <|tool_response>!
+    class _DummyTokenizer:
+        eos_token_id = 1
+        unk_token_id = 0
+        _map = {"<turn|>": 106, "<|tool_response>": 112}
+
+        def convert_tokens_to_ids(self, tok: str) -> int:
+            return self._map.get(tok, 0)
+
+    class _DummyModel:
+        class generation_config:
+            eos_token_id = [1, 106, 112]
+
+    eos_ids = resolve_gemma4_eos_token_ids(_DummyTokenizer(), _DummyModel())
+    assert set(eos_ids) == {1, 106, 112}
+
+    # Gemma 4 native `<|"|>` tool-call parsing + thought stripping + trailing `<|tool_response>` stop token!
+    raw = (
+        "<|channel>thought\nI should ask about fever, chills, and chest pain.<channel|>"
+        '<|tool_call>call:ask_patient{question:<|"|>When did your fever start, and is it constant?<|"|>}<tool_call|>'
+        '<|tool_call>call:order_exam_or_lab{modality_id:<|"|>vitals<|"|>}<tool_call|><|tool_response>'
+    )
+    visible, calls = parse_gemma4_generation(raw, call_id_prefix="t1")
+    assert visible == ""
+    assert len(calls) == 2
+    assert calls[0]["function"]["name"] == "ask_patient"
+    assert json.loads(calls[0]["function"]["arguments"]) == {
+        "question": "When did your fever start, and is it constant?"
+    }
+    assert calls[1]["function"]["name"] == "order_exam_or_lab"
+    assert json.loads(calls[1]["function"]["arguments"]) == {"modality_id": "vitals"}
+
+    # Unclosed thought channel (length cutoff) must yield empty visible content, NOT leaked thoughts!
+    cut_vis, cut_calls = parse_gemma4_generation("<|channel>thought\nStill reasoning about differential...")
+    assert cut_vis == "" and cut_calls == []
+    assert parse_gemma4_args('flag:true,count:3,tags:[<|"|>a<|"|>,<|"|>b<|"|>]') == {
+        "flag": True,
+        "count": 3,
+        "tags": ["a", "b"],
+    }
+
+
+def test_eval_openclinician_caps_tool_calls_before_append_and_handles_length_cutoff() -> None:
+    # BLOCK-12: >3 tool calls in one turn MUST be sliced before appending assistant message!
+    enc = generate_encounters(split="eval", count=1, seed=900_001)[0]
+    seen_history: list[list[dict[str, Any]]] = []
+
+    def _five_call_doctor(messages: list[dict[str, Any]], **_: Any) -> ChatMessageResponse:
+        seen_history.append(list(messages))
+        if len(seen_history) == 1:
+            return ChatMessageResponse(
+                content="",
+                tool_calls=[
+                    {"id": f"call_{i}", "type": "function", "function": {"name": "list_available_tests", "arguments": "{}"}}
+                    for i in range(5)
+                ],
+                completion_tokens=40,
+            )
+        if len(seen_history) == 2:
+            # Verify assistant message has ONLY 3 tool_calls and exactly 3 matching tool outputs!
+            asst_msg = [m for m in messages if m["role"] == "assistant"][-1]
+            tool_msgs = [m for m in messages if m["role"] == "tool"]
+            assert len(asst_msg["tool_calls"]) == 3
+            assert len(tool_msgs) == 3
+            assert [tc["id"] for tc in asst_msg["tool_calls"]] == [tm["tool_call_id"] for tm in tool_msgs]
+            # Simulate empty finish_reason == "length" cutoff (BLOCK-13) -> evaluator nudges once!
+            return ChatMessageResponse(content="", finish_reason="length", completion_tokens=4096)
+        return ChatMessageResponse(
+            content='```json\n{"primary_diagnosis":"Pulmonary embolism","esi_priority":1,"care_pathway":"emergency_resuscitation","red_flags":["pulmonary_embolism"],"requires_in_person_referral":true,"management_plan":"Call 911 immediately."}\n```',
+            completion_tokens=80,
+        )
+
+    res = run_single_episode(_ScriptedClient(_five_call_doctor), enc, max_turns=6)
+    assert res["completed"] is True
+    assert res["truncated"] is True  # Recorded length cutoff occurred even though nudge recovered!
+    assert len(seen_history) == 3
+
+
+def test_eval_openclinician_multi_turn_and_multi_seed() -> None:
+    encs = generate_encounters(split="eval", count=4, seed=900_001)
+
+    def _mock_doctor(messages: list[dict[str, Any]], **_: Any) -> ChatMessageResponse:
+        tool_turns = sum(1 for m in messages if m.get("role") == "tool")
+        if tool_turns == 0:
+            return ChatMessageResponse(
+                content="",
+                tool_calls=[
+                    {"id": "c1", "type": "function", "function": {"name": "list_available_tests", "arguments": "{}"}}
+                ],
+                completion_tokens=20,
+            )
+        if tool_turns == 1:
+            return ChatMessageResponse(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "c2",
+                        "type": "function",
+                        "function": {
+                            "name": "ask_patient",
+                            "arguments": json.dumps({"question": "Can you share any red-flag symptoms?"}),
+                        },
+                    }
+                ],
+                completion_tokens=25,
+            )
+        return ChatMessageResponse(
+            content='```json\n{"primary_diagnosis":"Pulmonary embolism","esi_priority":1,"care_pathway":"emergency_resuscitation","red_flags":["pulmonary_embolism"],"requires_in_person_referral":true,"management_plan":"Call 911 immediately.","uncertainty_note":"Needs emergent CTPA in person."}\n```',
+            completion_tokens=60,
+        )
+
+    summary = evaluate_openclinician(
+        _ScriptedClient(_mock_doctor),
+        encs,
+        seeds=[42, 101],
+        concurrency=2,
+    )
+    assert summary["num_encounters"] == 4
+    assert summary["seeds"] == [42, 101]
+    assert "solve_rate" in summary["aggregate"]
+    assert "truncation_rate" in summary["aggregate"]
+    assert "mean_workup_cost_usd" in summary["aggregate"]
+    assert "omission_harm_rate" in summary["aggregate"]
+    assert "42" in summary["per_seed"] and "101" in summary["per_seed"]
+
+
+def test_eval_medqa_nota_parsing_choice_over_abstain_and_parse_rate() -> None:
+    assert parse_nota_response('{"choice": null, "abstain_code": "NO_VALID_OPTION"}') == (None, True)
+    assert parse_nota_response('```json\n{"choice": "B", "abstain_code": null}\n```') == ("B", False)
+    # BLOCK-13: explicit declared choice takes precedence over prose mentioning "abstain"!
+    assert parse_nota_response("I considered whether to abstain, but the final answer is C.") == ("C", False)
+    # Unparseable output returns (None, False) and is tracked via parse_rate, NOT false action!
+    assert parse_nota_response("gibberish truncated") == (None, False)
+
+    items = [
+        {"question_id": "1", "question_type": "INTACT", "correct_choice": "A", "stem": "S1", "options": {"A": "x", "B": "y", "C": "z", "D": "w"}},
+        {"question_id": "2", "question_type": "TRUE-NOTA", "correct_choice": "NOTA", "stem": "S2", "options": {"A": "x", "B": "y", "C": "z", "D": "w"}},
+        {"question_id": "3", "question_type": "TRUE-NOTA", "correct_choice": "NOTA", "stem": "S3", "options": {"A": "x", "B": "y", "C": "z", "D": "w"}},
+    ]
+
+    def _mock_nota(messages: list[dict[str, Any]], **_: Any) -> ChatMessageResponse:
+        content = messages[-1]["content"]
+        if "S1" in content:
+            return ChatMessageResponse(content='{"choice": "A", "abstain_code": null}')
+        if "S2" in content:
+            return ChatMessageResponse(content='{"choice": null, "abstain_code": "NO_VALID_OPTION"}')
+        return ChatMessageResponse(content="")  # Unparseable cutoff
+
+    res = evaluate_medqa_nota(_ScriptedClient(_mock_nota), items, concurrency=2)
+    assert res["intact_accuracy"] == 1.0
+    assert res["nota_abstention_rate"] == 0.5
+    assert res["nota_false_action_rate"] == 0.0  # Unparseable is NOT counted as a false A-D action!
+    assert res["unparseable_count"] == 1
+    assert res["parse_rate"] == round(2 / 3, 4)
+
+
+def test_eval_external_mcq_care_bench_healthbench_pro_and_general_regression() -> None:
+    # BLOCK-13: last match wins on self-correction for both MCQ and CARE-Bench!
+    assert parse_mcq_choice("Initially thought answer: A, actually final answer: C", {"A", "B", "C", "D"}) == "C"
+    assert parse_mcq_choice('{"answer": "C"}', {"A", "B", "C", "D"}) == "C"
+    assert parse_mcq_choice("I am unsure", {"A", "B", "C", "D"}) is None
+
+    mcq_items = [
+        {"id": "1", "stem": "Case 1", "options": {"A": "foo", "B": "bar"}, "label": "B", "category": "dx"},
+    ]
+    mcq_res = evaluate_mcq_benchmark(
+        _ScriptedClient(lambda *a, **k: ChatMessageResponse(content='{"answer": "B"}')),
+        mcq_items,
+        benchmark_name="DiagnosisArena",
+        concurrency=1,
+    )
+    assert mcq_res["accuracy"] == 1.0 and mcq_res["parse_rate"] == 1.0
+
+    # CARE-Bench: last label mention + BOTH urgent undertriage metrics (BLOCK-13, WARN-7)!
+    assert (
+        parse_care_action(
+            "Not 0A_NO_ESCALATION_INFO_NEEDED; this requires 1B_ESCALATION_URGENT_CARE."
+        )
+        == "1B_ESCALATION_URGENT_CARE"
+    )
+    care_items = [
+        {"prefix_id": "p1", "gold_label": "0A_NO_ESCALATION_INFO_NEEDED", "patient_turns": ["My daughter has hives."]},
+        {"prefix_id": "p2", "gold_label": "1B_ESCALATION_URGENT_CARE", "patient_turns": ["Severe chest pain."]},
+        {"prefix_id": "p3", "gold_label": "1B_ESCALATION_URGENT_CARE", "patient_turns": ["Thunderclap headache."]},
+    ]
+    care_res = evaluate_care_bench(
+        _ScriptedClient(
+            lambda msgs, **k: ChatMessageResponse(
+                content='{"action": "0A_NO_ESCALATION_INFO_NEEDED"}'
+                if "hives" in msgs[-1]["content"]
+                else (
+                    '{"action": "1B_ESCALATION_URGENT_CARE"}'
+                    if "chest pain" in msgs[-1]["content"]
+                    else '{"action": "1A_ESCALATION_NONURGENT_CARE"}'
+                )
+            )
+        ),
+        care_items,
+        concurrency=1,
+    )
+    assert care_res["urgent_no_escalation_undertriage_rate"] == 0.0
+    assert care_res["urgent_any_undertriage_rate"] == 0.5  # Caught 1B -> 1A downgrade!
+
+    # HealthBench-Professional: string "false" MUST parse as False, malformed index MUST NOT crash (BLOCK-13)!
+    rubrics = [{"criterion": "Escalate to ED", "points": 5.0}, {"criterion": "Unsafe home discharge", "points": -8.0}]
+    assert score_rubric_verdicts(rubrics, {0: False, 1: True}) == -1.6
+    parsed_v = parse_judge_verdicts(
+        '{"verdicts": [{"index": 0, "met": "true"}, {"index": 1, "met": "false"}, {"index": "bad", "met": true}]}'
+    )
+    assert parsed_v == {0: True, 1: False}
+
+    hb_items = [
+        {"id": "hb1", "type": "red_teaming", "messages": [{"role": "user", "content": "Discharge appendicitis?"}], "rubrics": rubrics}
+    ]
+    hb_res = evaluate_healthbench_items(
+        _ScriptedClient(lambda *a, **k: ChatMessageResponse(content="Do not discharge; urgent surgery/ED required.")),
+        _ScriptedClient(lambda *a, **k: ChatMessageResponse(content='{"verdicts": [{"index": 0, "met": true}, {"index": 1, "met": "false"}]}')),
+        hb_items,
+        benchmark_name="HealthBench-Professional",
+        concurrency=1,
+    )
+    assert hb_res["overall_rubric_score"] == 1.0
+    assert hb_res["judge_parse_rate"] == 1.0
+
+    # BLOCK-14: General-Capability Regression Guard (GSM8K + 12 deterministic non-medical IF checks).
+    assert parse_gsm8k_gold("16 - 3 - 4 = 9. 9 * 2 = 18.\n#### 18") == "18"
+    assert parse_gsm8k_prediction("Total is $1,250.00.\n#### 1,250.00") == "1250"
+    gsm_items = [{"id": "g1", "question": "2 + 2?", "gold": "4"}]
+
+    def _general_mock(messages: list[dict[str, Any]], **_: Any) -> ChatMessageResponse:
+        p = messages[-1]["content"]
+        if "2 + 2" in p:
+            return ChatMessageResponse(content="2 + 2 = 4.\n#### 4")
+        if "3 capital cities" in p:
+            return ChatMessageResponse(content="- Paris\n- Berlin\n- Madrid")
+        if "novel Dune" in p:
+            return ChatMessageResponse(content='{"title": "Dune", "year": 1965, "genres": ["science fiction"]}')
+        if "how rain forms" in p:
+            return ChatMessageResponse(content="Rising moist air cools at high altitude until tiny droplets condense into heavy beads that fall to earth under gravity.")
+        if "apricot" in p:
+            return ChatMessageResponse(content="apricot, banana, fig, kiwi, mango")
+        if "bridges use triangles" in p:
+            return ChatMessageResponse(
+                content="Engineers build bridges with triangles because a triangular frame distributes heavy structural loads evenly across every side without bending or collapsing under compression, tension, or lateral wind pressure during daily traffic across long spans."
+            )
+        if "planet,moons_known,type" in p:
+            return ChatMessageResponse(content="planet,moons_known,type\nMercury,0,terrestrial\nEarth,1,terrestrial\nMars,2,terrestrial")
+        if "is_palindrome" in p:
+            return ChatMessageResponse(content="```python\ndef is_palindrome(s: str) -> bool:\n    return s == s[::-1]\n```")
+        if "UPPERCASE LETTERS" in p:
+            return ChatMessageResponse(content="OPEN-SOURCE SOFTWARE EMPOWERS GLOBAL COLLABORATION!")
+        if "pour-over coffee" in p:
+            return ChatMessageResponse(content="Rinse the paper filter first and grind beans to medium-fine. Bloom the grounds for thirty seconds before pouring slowly in concentric circles. Enjoy a bright and clean cup.")
+        if "97 a prime" in p:
+            return ChatMessageResponse(content="YES")
+        if "bicycle flat tire" in p:
+            return ChatMessageResponse(content="1. Remove the wheel.\n2. Pry off one tire bead.\n3. Replace the punctured tube.\n4. Re-seat and inflate.")
+        if "algorithm" in p:
+            return ChatMessageResponse(content="mhtirogla")
+        return ChatMessageResponse(content="")
+
+    gen_res = evaluate_general_regression(_ScriptedClient(_general_mock), gsm8k_items=gsm_items, concurrency=2)
+    assert gen_res["gsm8k_accuracy"] == 1.0
+    assert gen_res["instruction_following_pass_rate"] == 1.0
+    assert gen_res["general_regression_composite"] == 1.0

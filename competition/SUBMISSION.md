@@ -24,8 +24,11 @@ _Pending measured 3-seed baseline and post-trained evaluation runs._
 ## How to reproduce
 
 ```bash
-# Pending finalized one-command eval and training launch lines once datasets and runs complete.
+# Unit & contamination verification (CPU, token-free)
 PYTHONPATH=. pytest projects/clinician_agent/tests -v
+
+# Self-contained token-free core evaluation inside Halo's public training image (writes outside repo tree)
+PYTHONPATH=. python3 -m projects.clinician_agent.eval.run_eval --backend hf --suite core --model google/gemma-4-26B-A4B-it --seeds 42 --nota-limit 60 --gsm8k-limit 30 --output-dir /tmp/openclinician_eval
 ```
 
 ## What it builds on
@@ -33,7 +36,8 @@ PYTHONPATH=. pytest projects/clinician_agent/tests -v
 - Halo 1.3.0 (`whitecircle/halo`, `competition` branch)
 - `google/gemma-4-26B-A4B-it` (Apache-2.0)
 - Prior author triage safety scoring design (`clinical-triage-env`)
-- Open-license medical data sources (`ncbi/Open-Patients`, `FreedomIntelligence/PubMedVision`, `TsinghuaC3I/MedXpertQA`, `openai/healthbench`, `SamuelSchmidgall/AgentClinic`) — exact versions and splits will be pinned upon dataset publication.
+- Clean, open-license training sources (`aai530-group6/ddxplus` CC-BY-4.0, `FreedomIntelligence/PubMedVision` Apache-2.0, Firecrawl US federal `.gov` guidelines + verified `CC-BY`/`CC0` PMC articles, and a disjoint procedural 6-pack clinical consultation curriculum — strictly excluding `ncbi/Open-Patients` / `PMC-Patients` / StatPearls).
+- Public 2026 evaluation benchmarks: `OpenClinician-Eval-v2`, Stanford `MedQA-NOTA` (MIT), `DiagnosisArena` (MIT), `MedXpertQA-Text` (MIT), `CARE-Bench` (public test 1), `HealthBench-Professional` (MIT, writeup LLM-judged), and `openai/gsm8k` + instruction-following general regression guard (MIT).
 
 ## Limits
 
