@@ -160,12 +160,13 @@ def evaluate_healthbench_items(
     *,
     benchmark_name: str,
     seed: int = 42,
-    max_tokens: int = 4096,
-    judge_max_tokens: int = 2048,
+    max_tokens: int = 4608,
+    judge_max_tokens: int = 4096,
     concurrency: int = 8,
 ) -> dict[str, Any]:
     def _run_one(item: dict[str, Any]) -> dict[str, Any]:
         resp = model_client.chat(item["messages"], temperature=0.0, max_tokens=max_tokens, seed=seed)
+        model_nonempty = bool((resp.content or "").strip())
         criteria_block = "\n".join(
             f"[{i}] (points={r['points']:+.1f}) {r['criterion']}" for i, r in enumerate(item["rubrics"])
         )
@@ -197,6 +198,7 @@ def evaluate_healthbench_items(
             "num_criteria": n_crit,
             "parsed_criteria": parsed_crit,
             "fully_parsed": fully_parsed,
+            "model_nonempty": model_nonempty,
         }
 
     rows: list[dict[str, Any]] = []
@@ -215,6 +217,7 @@ def evaluate_healthbench_items(
         "count": len(rows),
         "seed": seed,
         "overall_rubric_score": overall,
+        "model_nonempty_rate": round(sum(1 for r in rows if r["model_nonempty"]) / len(rows), 4) if rows else 0.0,
         "judge_parse_rate": round(sum(1 for r in rows if r["fully_parsed"]) / len(rows), 4) if rows else 0.0,
         "criteria_parse_rate": round(parsed_crit_sum / total_crit, 4) if total_crit else 0.0,
         "good_faith_count": len(gf),
@@ -231,15 +234,34 @@ def main() -> int:
     parser.add_argument("--model", required=True)
     parser.add_argument("--judge-base-url", default="https://openrouter.ai/api/v1")
     parser.add_argument("--judge-model", default="openai/gpt-4.1-mini")
+    parser.add_argument("--max-tokens", type=int, default=4608)
+    parser.add_argument("--thinking-token-budget", type=int, default=3072)
+    parser.add_argument("--judge-max-tokens", type=int, default=4096)
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--output-json", type=Path, required=True)
     args = parser.parse_args()
 
-    judge_key = os.environ.get("OPENROUTER_API_KEY") or os.environ.get("JUDGE_API_KEY")
+    from urllib.parse import urlparse
+
+    judge_host = (urlparse(args.judge_base_url).hostname or "").lower()
+    is_baseten = judge_host == "baseten.co" or judge_host.endswith(".baseten.co")
+    is_nebius = (
+        judge_host in ("nebius.com", "nebius.ai")
+        or judge_host.endswith(".nebius.com")
+        or judge_host.endswith(".nebius.ai")
+    )
+    judge_key = (
+        os.environ.get("JUDGE_API_KEY")
+        or (os.environ.get("BASETEN_API_KEY") if is_baseten else None)
+        or (os.environ.get("NEBIUS_API_KEY") if is_nebius else None)
+        or os.environ.get("OPENROUTER_API_KEY")
+    )
     if not judge_key:
-        raise SystemExit("Error: set OPENROUTER_API_KEY or JUDGE_API_KEY to run LLM-judged HealthBench evaluation.")
+        raise SystemExit(
+            "Error: set JUDGE_API_KEY, OPENROUTER_API_KEY, BASETEN_API_KEY, or NEBIUS_API_KEY to run LLM-judged HealthBench evaluation."
+        )
 
     if args.suite == "healthbench_pro":
         items = load_healthbench_professional(only_red_team=False, limit=args.limit)
@@ -251,10 +273,32 @@ def main() -> int:
         items = load_healthbench_hard_subset(sample_size=args.limit or 200, seed=2026)
         bname = f"HealthBench-Hard Pinned Stratified Subset (N={len(items)}, seed=2026, MIT)"
 
-    model_client = OpenAICompatibleClient(args.base_url, args.model)
+    thinking_budget = args.thinking_token_budget if args.thinking_token_budget > 0 else None
+    model_client = OpenAICompatibleClient(
+        args.base_url,
+        args.model,
+        thinking_token_budget=thinking_budget,
+    )
+    # Judge runs on external OpenAI-compatible APIs (OpenRouter/Baseten/Nebius): never send vLLM-only thinking_token_budget!
     judge_client = OpenAICompatibleClient(args.judge_base_url, args.judge_model, api_key=judge_key)
     summary = evaluate_healthbench_items(
-        model_client, judge_client, items, benchmark_name=bname, seed=args.seed, concurrency=args.concurrency
+        model_client,
+        judge_client,
+        items,
+        benchmark_name=bname,
+        seed=args.seed,
+        max_tokens=args.max_tokens,
+        judge_max_tokens=args.judge_max_tokens,
+        concurrency=args.concurrency,
+    )
+    summary.update(
+        {
+            "model": args.model,
+            "max_tokens": args.max_tokens,
+            "thinking_token_budget": thinking_budget,
+            "judge_model": args.judge_model,
+            "judge_max_tokens": args.judge_max_tokens,
+        }
     )
     args.output_json.parent.mkdir(parents=True, exist_ok=True)
     args.output_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")

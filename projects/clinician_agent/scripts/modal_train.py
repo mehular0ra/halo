@@ -2,7 +2,7 @@
 
 Verified against Halo 1.3.0 ``human-docs/modal.md`` and ``docker-compose.vllm.yml``:
 - Uses pinned ``public.ecr.aws/whitecircle/halo:hopper-1.3.0`` (H200) for SFT & LoRA merging.
-- Uses pinned ``public.ecr.aws/whitecircle/halo:vllm-0.32.0`` for Gemma 4 vLLM evaluation (preserving
+- Uses pinned ``public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0`` for Gemma 4 vLLM evaluation (preserving
   container ``PYTHONPATH`` so ``/opt/nccl_compat`` and ``sitecustomize`` patches remain intact).
 - Note: Per Halo ``human-docs/modal.md#online-and-environmental-grpo``, Stage 2 Environmental GRPO
   requires a separate vLLM rollout container alongside the Halo trainer container (run on a 4x H200
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -31,7 +32,7 @@ except ImportError:  # Allow CPU syntax/import validation outside Modal CLI envi
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 HALO_HOPPER_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
-VLLM_GEMMA4_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0"
+VLLM_GEMMA4_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
 PLACEHOLDER_DATASET_ID = "your-hf-org/openclinician-sft-v1"
 
 
@@ -43,6 +44,27 @@ def validate_dataset_id(dataset_id: str) -> str:
             f"{PLACEHOLDER_DATASET_ID!r})."
         )
     return cleaned
+
+
+def build_merge_command(adapter_path: Path, out_path: Path, *, streaming: bool = False) -> list[str]:
+    """Build Halo 1.3.0 ``merge_peft_adapters.py`` CLI args respecting streaming/in-memory mutual exclusion.
+
+    Per ``halo/checkpoint/tools/adapter_merge.py``, ``--streaming`` folds shard by shard without loading
+    a model and refuses ``--device_map`` (and ignores ``--dtype``).
+    """
+    cmd = [
+        "python3",
+        "scripts/after_training/merge_peft_adapters.py",
+        "--adapter_dir",
+        str(adapter_path),
+        "--output_dir",
+        str(out_path),
+    ]
+    if streaming:
+        cmd.append("--streaming")
+    else:
+        cmd.extend(["--dtype", "bfloat16", "--device_map", "auto"])
+    return cmd
 
 
 def _subprocess_env_with_workspace() -> dict[str, str]:
@@ -160,41 +182,77 @@ if modal is not None:
         timeout=2 * 3600,
     )
     def merge_lora_adapter(
-        adapter_subdir: str,
-        output_subdir: str,
+        adapter_subdir: str = "",
+        output_subdir: str = "merged-rl-gemma4-26b",
+        adapter_repo_id: str = "",
+        adapter_subfolder: str = "",
+        adapter_bucket_uri: str = "",
         streaming: bool = False,
         hub_model_id: str = "",
         private_hub: bool = True,
     ) -> str:
         """Merge a PEFT LoRA adapter using Halo 1.3.0's official ``merge_peft_adapters.py``.
 
-        Delegates to Halo's merger so multimodal ``Gemma4ForConditionalGeneration`` keeps its full
-        processor, ``generation_config.json``, persistent buffers, and adapter-key verification.
+        Supports a Modal volume checkpoint (``adapter_subdir``), a Hugging Face Hub adapter repo
+        (``adapter_repo_id`` + optional ``adapter_subfolder``), or an HF Bucket checkpoint URI
+        (``adapter_bucket_uri``), keeping Gemma 4's multimodal processor, ``generation_config.json``,
+        persistent buffers, and adapter-key verification intact.
         """
         os.chdir("/workspace")
-        adapter_path = Path("/mnt/halo/checkpoints") / adapter_subdir
-        if not adapter_path.exists():
-            raise FileNotFoundError(f"LoRA adapter directory not found on volume: {adapter_path}")
+        for subdir in ("hf", "hf/datasets", "tmp", "checkpoints", "artifacts"):
+            (Path("/mnt/halo") / subdir).mkdir(parents=True, exist_ok=True)
         out_path = Path("/mnt/halo/checkpoints") / output_subdir
         out_path.mkdir(parents=True, exist_ok=True)
 
-        cmd = [
-            "python3",
-            "scripts/after_training/merge_peft_adapters.py",
-            "--adapter_dir",
-            str(adapter_path),
-            "--output_dir",
-            str(out_path),
-            "--dtype",
-            "bfloat16",
+        provided_sources = [
+            name
+            for name, val in (
+                ("--adapter-bucket-uri", adapter_bucket_uri.strip()),
+                ("--adapter-repo-id", adapter_repo_id.strip()),
+                ("--adapter-subdir", adapter_subdir.strip()),
+            )
+            if val
         ]
-        if streaming:
-            cmd.append("--streaming")
+        if len(provided_sources) != 1:
+            raise ValueError(
+                "Provide exactly one of --adapter-subdir (volume path), --adapter-repo-id (HF Hub repo), "
+                f"or --adapter-bucket-uri (hf://buckets/... URI); got {provided_sources}."
+            )
 
-        rc = subprocess.run(cmd, check=False).returncode
-        volume.commit()
-        if rc != 0:
-            raise RuntimeError(f"Halo merge_peft_adapters.py failed with exit code {rc}")
+        with tempfile.TemporaryDirectory(prefix="oc_adapter_") as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            if adapter_bucket_uri.strip():
+                uri = adapter_bucket_uri.strip()
+                sync_rc = subprocess.run(
+                    ["hf", "buckets", "sync", uri, str(tmp_path)],
+                    check=False,
+                ).returncode
+                if sync_rc != 0:
+                    raise RuntimeError(f"hf buckets sync failed ({sync_rc}) for {uri}")
+                adapter_path = tmp_path
+            elif adapter_repo_id.strip():
+                from huggingface_hub import snapshot_download
+
+                sub = adapter_subfolder.strip().strip("/")
+                allow_patterns = [f"{sub}/*"] if sub else None
+                snapshot_download(
+                    repo_id=adapter_repo_id.strip(),
+                    local_dir=str(tmp_path),
+                    allow_patterns=allow_patterns,
+                )
+                adapter_path = tmp_path / sub if sub else tmp_path
+                if not adapter_path.exists():
+                    raise FileNotFoundError(f"Adapter subfolder not found after download: {adapter_path}")
+            else:
+                adapter_path = Path("/mnt/halo/checkpoints") / adapter_subdir.strip()
+                if not adapter_path.exists():
+                    raise FileNotFoundError(f"LoRA adapter directory not found on volume: {adapter_path}")
+
+            cmd = build_merge_command(adapter_path, out_path, streaming=streaming)
+            rc = subprocess.run(cmd, check=False).returncode
+            volume.commit()
+            if rc != 0:
+                raise RuntimeError(f"Halo merge_peft_adapters.py failed with exit code {rc}")
 
         if hub_model_id:
             from huggingface_hub import HfApi
@@ -216,14 +274,21 @@ if modal is not None:
         suite: str = "core",
         seeds: str = "42",
         temperature: float = 0.0,
+        concurrency: int = 64,
+        max_tokens: int = 4608,
+        thinking_token_budget: int = 3072,
         output_subdir: str = "eval-base",
-    ) -> int:
+    ) -> str:
         import urllib.request
 
         os.chdir("/workspace")
+        for subdir in ("hf", "hf/datasets", "tmp", "checkpoints", "artifacts"):
+            (Path("/mnt/halo") / subdir).mkdir(parents=True, exist_ok=True)
         out_dir = Path(f"/mnt/halo/artifacts/{output_subdir}")
         out_dir.mkdir(parents=True, exist_ok=True)
 
+        vllm_env = dict(os.environ)
+        vllm_env["VLLM_ENFORCE_STRICT_TOOL_CALLING"] = "0"
         server = subprocess.Popen(
             [
                 "vllm",
@@ -231,6 +296,8 @@ if modal is not None:
                 model,
                 "--port",
                 "8000",
+                "--dtype",
+                "auto",
                 "--moe-backend",
                 "triton",
                 "--enable-prefix-caching",
@@ -242,8 +309,11 @@ if modal is not None:
                 "--chat-template",
                 "/workspace/jinja-templates/gemma4/gemma4-reasoning-effort.jinja",
                 "--max-model-len",
-                "32768",
-            ]
+                "36864",
+                "--gpu-memory-utilization",
+                "0.85",
+            ],
+            env=vllm_env,
         )
         try:
             ready = False
@@ -278,6 +348,12 @@ if modal is not None:
                     seeds,
                     "--temperature",
                     str(temperature),
+                    "--max-tokens",
+                    str(max_tokens),
+                    "--thinking-token-budget",
+                    str(thinking_token_budget),
+                    "--concurrency",
+                    str(concurrency),
                     "--output-dir",
                     str(out_dir),
                 ],
@@ -287,7 +363,8 @@ if modal is not None:
             volume.commit()
             if rc != 0:
                 raise RuntimeError(f"Evaluation failed with exit code {rc}")
-            return rc
+            summary_path = out_dir / f"eval_{suite}_summary.json"
+            return summary_path.read_text(encoding="utf-8") if summary_path.exists() else ""
         finally:
             server.terminate()
             try:
