@@ -639,6 +639,29 @@ def test_modal_serve_sanitized_catalog_and_payload_guards() -> None:
     assert "grade" in trace and "workup_cost_usd" in trace["grade"]
 
 
+def test_hf_eval_verify_command_and_openclinician_suite() -> None:
+    from projects.clinician_agent.scripts.modal_serve import DEFAULT_SERVED_MODEL
+    from projects.clinician_agent.scripts.modal_train import build_hf_eval_command
+
+    assert DEFAULT_SERVED_MODEL.endswith("merged-rl-stage2b-wc-v22")
+    run_eval_src = (REPO_ROOT / "projects" / "clinician_agent" / "eval" / "run_eval.py").read_text(encoding="utf-8")
+    assert '"openclinician"' in run_eval_src
+
+    cmd = build_hf_eval_command(
+        "google/gemma-4-26B-A4B-it",
+        Path("/tmp/hf_verify"),
+        suite="openclinician",
+        seeds="42,101,202",
+        temperature=0.2,
+        eval_count=2,
+    )
+    assert "--backend" in cmd and cmd[cmd.index("--backend") + 1] == "hf"
+    assert "--suite" in cmd and cmd[cmd.index("--suite") + 1] == "openclinician"
+    assert "--eval-count" in cmd and cmd[cmd.index("--eval-count") + 1] == "2"
+    assert "--nota-limit" not in cmd and "--gsm8k-limit" not in cmd
+
+
+
 
 
 

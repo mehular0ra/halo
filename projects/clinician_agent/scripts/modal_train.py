@@ -86,6 +86,53 @@ def _resolve_volume_subpath(root: Path, relpath: str, *, flag_name: str) -> Path
     return resolved
 
 
+def build_hf_eval_command(
+    model: str,
+    out_dir: Path,
+    *,
+    suite: str = "openclinician",
+    seeds: str = "42",
+    temperature: float = 0.0,
+    max_tokens: int = 4608,
+    thinking_token_budget: int = 3072,
+    eval_count: int | None = None,
+    nota_limit: int | None = None,
+    gsm8k_limit: int | None = None,
+    adapter: str | None = None,
+) -> list[str]:
+    """Build exact self-contained ``--backend hf`` judge evaluation command for ``halo:hopper-1.3.0``."""
+    cmd = [
+        "python3",
+        "-m",
+        "projects.clinician_agent.eval.run_eval",
+        "--backend",
+        "hf",
+        "--suite",
+        suite,
+        "--model",
+        model,
+        "--seeds",
+        seeds,
+        "--temperature",
+        str(temperature),
+        "--max-tokens",
+        str(max_tokens),
+        "--thinking-token-budget",
+        str(thinking_token_budget),
+        "--output-dir",
+        str(out_dir),
+    ]
+    if adapter:
+        cmd.extend(["--adapter", adapter])
+    if eval_count is not None and eval_count > 0:
+        cmd.extend(["--eval-count", str(eval_count)])
+    if nota_limit is not None and nota_limit > 0:
+        cmd.extend(["--nota-limit", str(nota_limit)])
+    if gsm8k_limit is not None and gsm8k_limit > 0:
+        cmd.extend(["--gsm8k-limit", str(gsm8k_limit)])
+    return cmd
+
+
 if modal is not None:
     app = modal.App("openclinician-gemma4-halo130")
 
@@ -598,4 +645,73 @@ if modal is not None:
             return out_json.read_text(encoding="utf-8") if out_json.exists() else ""
         finally:
             _stop_vllm_server(server)
+
+    @app.function(
+        image=halo_image,
+        gpu="H200",
+        volumes={"/mnt/halo": volume},
+        secrets=[modal.Secret.from_name("huggingface-secret")],
+        timeout=2 * 3600,
+    )
+    def run_hf_eval_verify(
+        model: str = "google/gemma-4-26B-A4B-it",
+        adapter: str = "",
+        suite: str = "openclinician",
+        seeds: str = "42",
+        temperature: float = 0.0,
+        max_tokens: int = 4608,
+        thinking_token_budget: int = 3072,
+        eval_count: int = 0,
+        nota_limit: int = 0,
+        gsm8k_limit: int = 0,
+        strip_tokens: bool = True,
+        output_subdir: str = "hf-eval-verify",
+    ) -> str:
+        """Verify & time self-contained ``--backend hf`` judge command inside ``halo:hopper-1.3.0`` (1x H200)."""
+        import json
+
+        os.chdir("/workspace")
+        for subdir in ("hf", "hf/datasets", "tmp", "checkpoints", "artifacts"):
+            (Path("/mnt/halo") / subdir).mkdir(parents=True, exist_ok=True)
+        out_dir = _resolve_volume_subpath(
+            Path("/mnt/halo/artifacts"),
+            output_subdir,
+            flag_name="--output-subdir",
+        )
+        out_dir.mkdir(parents=True, exist_ok=True)
+        cmd = build_hf_eval_command(
+            model,
+            out_dir,
+            suite=suite,
+            seeds=seeds,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            thinking_token_budget=thinking_token_budget,
+            eval_count=eval_count if eval_count > 0 else None,
+            nota_limit=nota_limit if nota_limit > 0 else None,
+            gsm8k_limit=gsm8k_limit if gsm8k_limit > 0 else None,
+            adapter=adapter.strip() or None,
+        )
+        env = _subprocess_env_with_workspace()
+        if strip_tokens:
+            for tok_key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "OPENAI_API_KEY", "WHITECIRCLE_API_KEY"):
+                env.pop(tok_key, None)
+
+        t0 = time.monotonic()
+        rc = subprocess.run(cmd, env=env, check=False).returncode
+        elapsed_s = round(time.monotonic() - t0, 2)
+        timing = {"command": cmd, "elapsed_seconds": elapsed_s, "returncode": rc, "strip_tokens": strip_tokens}
+        (out_dir / "hf_eval_timing.json").write_text(json.dumps(timing, indent=2), encoding="utf-8")
+        volume.commit()
+        if rc != 0:
+            raise RuntimeError(f"HF backend judge verification failed with exit code {rc} after {elapsed_s}s")
+        summary_path = out_dir / f"eval_{suite}_summary.json"
+        return json.dumps(
+            {
+                "elapsed_seconds": elapsed_s,
+                "summary": json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.exists() else {},
+            },
+            indent=2,
+        )
+
 

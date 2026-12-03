@@ -40,7 +40,7 @@ from projects.clinician_agent.env.schemas import PatientEncounter
 _HERE = Path(__file__).resolve()
 REPO_ROOT = _HERE.parents[3] if len(_HERE.parents) > 3 else Path("/workspace")
 VLLM_GEMMA4_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
-DEFAULT_SERVED_MODEL = "/mnt/halo/checkpoints/merged-rl-stage2a-ckpt80-v22"
+DEFAULT_SERVED_MODEL = "/mnt/halo/checkpoints/merged-rl-stage2b-wc-v22"
 MAX_CHAT_MESSAGES = 20
 MIN_CHAT_TOKENS = 384
 MAX_CHAT_TOKENS = 2048

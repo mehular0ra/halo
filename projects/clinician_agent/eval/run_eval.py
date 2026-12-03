@@ -58,7 +58,11 @@ def _git_head_sha() -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Unified token-free OpenClinician 2026 evaluation runner.")
     parser.add_argument("--backend", choices=["hf", "openai"], default="hf")
-    parser.add_argument("--suite", choices=["core", "companion", "all-token-free"], default="core")
+    parser.add_argument(
+        "--suite",
+        choices=["openclinician", "core", "companion", "all-token-free"],
+        default="core",
+    )
     parser.add_argument("--base-url", default="http://localhost:8000/v1")
     parser.add_argument("--model", required=True)
     parser.add_argument("--adapter", default=None, help="Optional PEFT LoRA adapter path or HF repo (hf backend).")
@@ -129,7 +133,7 @@ def main() -> int:
     def _flush() -> None:
         out_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
-    if args.suite in ("core", "all-token-free"):
+    if args.suite in ("openclinician", "core", "all-token-free"):
         encounters = load_eval_encounters(args.eval_jsonl, default_count=args.eval_count)
         summary["results"]["openclinician_eval_v2"] = evaluate_openclinician(
             client,
@@ -143,6 +147,7 @@ def main() -> int:
         _flush()
         print("[run_eval] Completed openclinician_eval_v2", flush=True)
 
+    if args.suite in ("core", "all-token-free"):
         nota_limit = args.nota_limit if args.nota_limit is not None else args.limit_external
         nota_items = load_medqa_nota_items(args.output_dir / "cache_medqa_nota.csv", limit=nota_limit)
         summary["results"]["medqa_nota"] = evaluate_medqa_nota(
