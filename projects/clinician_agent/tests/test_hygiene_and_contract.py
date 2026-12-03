@@ -227,6 +227,8 @@ def test_hf_jobs_grpo_launcher_builds_halo_130_network_group_commands_and_patche
         use_whitecircle=True,
     )
     assert "WHITECIRCLE_API_KEY" in trainer_wc_cmd
+    assert "whitecircle>=0.1.0,<0.2.0" in trainer_wc_cmd[-1]
+    assert "whitecircle>=0.1.0,<0.2.0" not in trainer_no_hub[-1]
 
     # Verify patch_grpo_yaml_text cleanly rewrites env-only YAML AND rejects unconfigured White Circle placeholders!
     cfg_dir = REPO_ROOT / "projects" / "clinician_agent" / "configs"

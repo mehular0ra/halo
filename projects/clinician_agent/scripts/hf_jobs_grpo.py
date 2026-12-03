@@ -206,12 +206,17 @@ def build_hf_grpo_commands(
         hub_flags = f" \\\n  --push_to_hub=true \\\n  --hub_model_id={hub_model_id.strip()}"
 
     require_wc_literal = "True" if use_whitecircle else "False"
+    wc_install_step = (
+        'python3 -c "import whitecircle" 2>/dev/null || pip install --no-cache-dir "whitecircle>=0.1.0,<0.2.0"\n'
+        if use_whitecircle
+        else ""
+    )
     trainer_script = f"""set -euo pipefail
 export PYTHONPATH="{code_root}:/workspace:${{PYTHONPATH:-}}"
 export VLLM_URL="http://${{HF_NETWORK_GROUP_PREFIX:-}}vllm:8000"
 export OPENCLINICIAN_CFG="{code_root}/{config_relpath}"
 export OPENCLINICIAN_MODEL="{model}"
-echo "[trainer] Starting shared local Ray head (32 CPUs, 2GB object store)..."
+{wc_install_step}echo "[trainer] Starting shared local Ray head (32 CPUs, 2GB object store)..."
 ray start --head --num-cpus=32 --object-store-memory=2147483648 --include-dashboard=false
 echo "[trainer] Waiting for vLLM server at ${{VLLM_URL}}/health ..."
 READY=0
