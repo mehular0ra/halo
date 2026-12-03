@@ -178,7 +178,9 @@ def test_hf_jobs_grpo_launcher_builds_halo_130_network_group_commands_and_patche
     assert "--network-alias" in vllm_cmd and "vllm" in vllm_cmd
     assert "VLLM_SERVER_DEV_MODE=1" in vllm_cmd
     assert "VLLM_ENFORCE_STRICT_TOOL_CALLING=0" in vllm_cmd
-    assert "NCCL_NET=Socket" in vllm_cmd and "NCCL_IB_DISABLE=1" in vllm_cmd
+    for forbidden_nccl in ("NCCL_NET=Socket", "NCCL_IB_DISABLE=1"):
+        assert forbidden_nccl not in vllm_cmd
+        assert forbidden_nccl not in trainer_cmd
     assert '{"backend":"nccl"}' in vllm_cmd
     assert "36864" in vllm_cmd
     assert "gemma4" in vllm_cmd
