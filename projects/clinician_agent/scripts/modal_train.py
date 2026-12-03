@@ -102,7 +102,13 @@ if modal is not None:
     # IMPORTANT: Do NOT set container-wide PYTHONPATH on halo:vllm-0.32.0 (preserves /opt/nccl_compat
     # and sitecustomize patches per Halo agent-docs/infrastructure/rollout-servers.md).
     eval_image = (
-        modal.Image.from_registry(VLLM_GEMMA4_IMAGE)
+        modal.Image.from_registry(
+            VLLM_GEMMA4_IMAGE,
+            setup_dockerfile_commands=[
+                'RUN command -v python >/dev/null 2>&1 || ln -sf "$(command -v python3)" /usr/local/bin/python',
+                "RUN uv pip install --system grpclib protobuf synchronicity cbor2 cloudpickle certifi || pip install --no-cache-dir grpclib protobuf synchronicity cbor2 cloudpickle certifi",
+            ],
+        )
         .entrypoint([])
         .env(
             {

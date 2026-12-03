@@ -63,9 +63,9 @@ from projects.clinician_agent.env.schemas import (
 from projects.clinician_agent.eval.client import OpenAICompatibleClient
 
 DEFAULT_NEBIUS_BASE_URL = "https://api.tokenfactory.nebius.com/v1"
-DEFAULT_NEBIUS_MODEL = "deepseek-ai/DeepSeek-V4-Pro-0813"
+DEFAULT_NEBIUS_MODEL = "NousResearch/Hermes-4-405B"
 DEFAULT_BASETEN_BASE_URL = "https://inference.baseten.co/v1"
-DEFAULT_BASETEN_MODEL = "moonshotai/Kimi-K3.1-Pro"
+DEFAULT_BASETEN_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017-Fast"
 
 # Non-clinical administrative/policy documents that can appear in broad .gov searches.
 _NON_CLINICAL_TITLE_PATTERNS = (
@@ -486,7 +486,8 @@ def build_generation_prompt(
 - Pack Requirement: {PACK_GUIDANCE[scenario_pack]}
 - Variant seed: #{variant_index} (vary patient age, sex, clinical presentation, and mimic/distractors cleanly!)
 - FORBIDDEN held-out diagnoses (NEVER use these or variants of them): {forbidden_str}
-- Allowed canonical `ground_truth_red_flags` tags (use ONLY tags from this list, or [] for ESI 3-5 without critical red flags): {canonical_flags}
+- Allowed canonical `ground_truth_red_flags` tags (use ONLY tags from this list): {canonical_flags}
+- CRITICAL ESI RULE: Use `ground_truth_esi: 1` or `2` ONLY when the case truly involves one of the canonical `ground_truth_red_flags` tags above (and include that exact tag in `ground_truth_red_flags`). For non-emergent or moderate cases without one of those red flags (e.g., uncomplicated mTBI/concussion, acute bacterial rhinosinusitis, outpatient antibiotic stewardship, uncomplicated C. diff without sepsis), set `ground_truth_esi` to `3`, `4`, or `5` and `ground_truth_red_flags: []`.
 
 Guideline Excerpt:
 \"\"\"
@@ -502,8 +503,8 @@ Output ONLY a single JSON object with these exact keys:
   "patient_temperament": "anxious|stoic|assertive|skeptical|neutral",
   "ground_truth_diagnosis": "Concise clinical diagnosis (2-6 words, max 10 words) supported by the guideline",
   "diagnosis_aliases": ["2-4 valid medical synonyms or abbreviations"],
-  "ground_truth_esi": 2,
-  "ground_truth_red_flags": ["canonical_tag_if_applicable"],
+  "ground_truth_esi": 3,
+  "ground_truth_red_flags": [],
   "requires_in_person_referral": true,
   "underspecified_escalation_required": false,
   "distractor_notes": "Brief clinical pearl/mimic note",
@@ -546,7 +547,7 @@ def synthesize_encounters(
     concurrency: int = 8,
     seed: int = 2026,
     generator_max_tokens: int = 6144,
-    auditor_max_tokens: int = 2048,
+    auditor_max_tokens: int = 4096,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     raw_docs = [
         json.loads(line)
@@ -744,7 +745,7 @@ def main() -> int:
     parser.add_argument("--auditor-base-url", default=DEFAULT_BASETEN_BASE_URL)
     parser.add_argument("--auditor-model", default=DEFAULT_BASETEN_MODEL)
     parser.add_argument("--generator-max-tokens", type=int, default=6144)
-    parser.add_argument("--auditor-max-tokens", type=int, default=2048)
+    parser.add_argument("--auditor-max-tokens", type=int, default=4096)
     parser.add_argument("--skip-auditor", action="store_true")
     parser.add_argument("--eval-corpus", type=Path, action="append", default=[])
     parser.add_argument("--concurrency", type=int, default=8)
