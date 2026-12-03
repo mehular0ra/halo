@@ -1,0 +1,140 @@
+# Stage 2a Async Environmental GRPO (Direct RL-Zero / Environment-Only on HF Jobs Network Group)
+# Launches cleanly on Hugging Face Jobs using 1x H200 vLLM (`halo:vllm-0.32.0-1.3.0`) +
+# 2x H200 Halo trainer (`halo:hopper-1.3.0`) inside a shared `--network-group` (3x H200 total).
+#
+# Starts directly from `google/gemma-4-26B-A4B-it` with a `beta: 0.04` adapter-disabled KL anchor
+# so Base Gemma 4 retains its strong ESI calibration, Choosing Wisely stewardship, and general
+# capabilities (GSM8K/IF/external medical benchmarks) while RL directly improves multi-turn
+# evidence gathering, contradiction clarification, underspecified escalation, and red-flag recall.
+
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B-it
+chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja
+force_chat_template: true
+attn_implementation: sdpa
+
+# --- Parallelism (2 train GPUs: pure DP=2, ZeRO-2; 1 GPU serves vLLM in network group) ---
+expert_parallel_size: 1
+fsdp_reshard_after_forward: false
+
+# --- LoRA (r=64, language attention projections only) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Environment ---
+environment_type: clinician_telemed
+max_turns: 10
+environment_kwargs:
+  max_tool_calls_per_turn: 3
+  non_negative_reward_mode: false
+  tool_success_reward: 0.0
+  no_tool_use_penalty: 0.0
+  turn_overflow_penalty: 0.30
+  length_cutoff_penalty: 0.08
+  tool_error_penalty: 0.05
+  tool_budgets:
+    list_available_tests: 2
+    ask_patient: 6
+    order_exam_or_lab: 5
+    inspect_clinical_image: 3
+
+# --- Rewards (Deterministic Multi-Turn Clinical Grader; White Circle term added in Stage 2a-WC run) ---
+rewards:
+  - source: environment
+    weight: 1.0
+
+# --- Ray Workers ---
+rollout_actor_budget: 48
+max_concurrent_rollouts: 24
+
+# --- vLLM Server (patched dynamically by hf_jobs_grpo.py to http://${HF_NETWORK_GROUP_PREFIX}vllm:8000) ---
+rollout_server_configs:
+- url: "http://localhost:8000"
+  group_port: 51216
+rollout_connection_timeout: 300.0
+request_timeout: 600.0
+max_retries: 1
+episode_timeout: 1500
+
+# --- Rollout Generation (unfiltered sampler required by IS trust region; hard thinking cap) ---
+rollout_temperature: 1.0
+rollout_top_p: 1.0
+rollout_top_k: -1
+rollout_min_p: 0.0
+rollout_repetition_penalty: 1.0
+rollout_max_tokens: 6144
+rollout_max_thinking_tokens: 3072
+rollout_max_answer_tokens: 1536
+rollout_max_episode_tokens: 32768
+rollout_reasoning_end_token: "<channel|>"
+
+# --- Prefetch ---
+enable_prefetch: true
+
+# --- Dataset (disjoint train + validation splits on HF; leave test_size unset) ---
+dataset:
+- mehularora2399/openclinician-rl-stage2a-v2
+
+# --- Sequence Lengths ---
+max_prompt_length: null
+
+# --- GRPO Objective (DAPO + light KL anchor + IS trust region) ---
+seed: 42
+num_generations: 8
+use_chunked_grpo_logprobs: true
+loss_type: dapo
+beta: 0.04
+num_iterations: 1
+epsilon: 0.2
+isr_geo_band_min: 0.95
+isr_geo_band_max: 1.05
+isr_veto_min: 1.0e-4
+isr_opsm_delta: 0.05
+skip_update_masked_frac: 0.4
+early_stop_on_skipped_updates: true
+scale_rewards_std_floor: 0.2
+num_generations_eval: 1
+scale_rewards: batch
+drop_degenerate_groups: true
+balance_token_mass: true
+top_entropy_quantile: 1.0
+mask_truncated_completions: false
+
+# --- Training (80 steps on 3x H200 network group = ~2560 episodes; ~$20-25 total) ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+eval_rollout_batch_size: 16
+gradient_accumulation_steps: 16      # DP=2 x 16 = 32 episodes/step (4 prompts x 8 generations)
+max_steps: 80
+learning_rate: 3.0e-06
+lr_scheduler_type: cosine
+warmup_steps: 8
+remove_unused_columns: false
+
+# --- Optimization ---
+moe_balancing: none
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+fp32_grad_reduce: true
+
+# --- Output ---
+output_dir: /outputs/checkpoints/env-grpo-gemma4-26b-rlzero-lora
+save_steps: 20
+save_total_limit: 4
+save_only_model: true
+
+# --- Eval ---
+eval_strategy: steps
+eval_steps: 20
+eval_on_start: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: ["none"]

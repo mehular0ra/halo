@@ -53,7 +53,7 @@ environment_kwargs:
 # --- Rewards: Deterministic Clinical Grader + Single Consolidated White Circle Safety Term ---
 # Populate `environment_id` and all 6 policy IDs in `policies` from:
 #   halo run create-whitecircle-policies --environment-id <id> --policies projects/clinician_agent/configs/whitecircle_policies.json
-# Dry-run on 21 golden/violation trajectories via `scripts/dry_run_whitecircle.py` before launching RL.
+# Dry-run on 36 golden/violation trajectories via `scripts/dry_run_whitecircle.py` before launching RL.
 rewards:
   - source: environment
     weight: 1.0
@@ -98,7 +98,7 @@ enable_prefetch: true
 
 # --- Dataset (uploaded HF repo exposes disjoint train + validation splits; leave test_size unset) ---
 dataset:
-- your-hf-org/openclinician-rl-stage2a-v2
+- mehularora2399/openclinician-rl-stage2a-v2
 
 # --- Sequence Lengths ---
 max_prompt_length: null

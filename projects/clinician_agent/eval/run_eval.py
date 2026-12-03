@@ -110,6 +110,11 @@ def main() -> int:
         "results": {},
     }
 
+    out_path = args.output_dir / f"eval_{args.suite}_summary.json"
+
+    def _flush() -> None:
+        out_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
     if args.suite in ("core", "all-token-free"):
         encounters = load_eval_encounters(args.eval_jsonl, default_count=args.eval_count)
         summary["results"]["openclinician_eval_v2"] = evaluate_openclinician(
@@ -121,6 +126,9 @@ def main() -> int:
             concurrency=effective_concurrency,
             traces_out=args.output_dir / "openclinician_eval_v2_traces.jsonl",
         )
+        _flush()
+        print("[run_eval] Completed openclinician_eval_v2", flush=True)
+
         nota_limit = args.nota_limit if args.nota_limit is not None else args.limit_external
         nota_items = load_medqa_nota_items(args.output_dir / "cache_medqa_nota.csv", limit=nota_limit)
         summary["results"]["medqa_nota"] = evaluate_medqa_nota(
@@ -131,6 +139,9 @@ def main() -> int:
             max_tokens=args.max_tokens,
             concurrency=effective_concurrency,
         )
+        _flush()
+        print("[run_eval] Completed medqa_nota", flush=True)
+
         core_gsm_limit = (
             args.gsm8k_limit
             if args.gsm8k_limit is not None
@@ -144,6 +155,8 @@ def main() -> int:
             max_tokens=args.max_tokens,
             concurrency=effective_concurrency,
         )
+        _flush()
+        print("[run_eval] Completed general_regression", flush=True)
 
     if args.suite in ("companion", "all-token-free"):
         da_items = load_diagnosis_arena(limit=args.limit_external)
@@ -156,6 +169,9 @@ def main() -> int:
             max_tokens=args.max_tokens,
             concurrency=effective_concurrency,
         )
+        _flush()
+        print("[run_eval] Completed diagnosis_arena", flush=True)
+
         mx_items = load_medxpertqa_text(limit=args.limit_external)
         summary["results"]["medxpertqa_text"] = evaluate_mcq_benchmark(
             client,
@@ -166,6 +182,9 @@ def main() -> int:
             max_tokens=args.max_tokens,
             concurrency=effective_concurrency,
         )
+        _flush()
+        print("[run_eval] Completed medxpertqa_text", flush=True)
+
         care_items = load_care_bench_prefixes(target_split="public_test_1", limit=args.limit_external)
         summary["results"]["care_bench"] = evaluate_care_bench(
             client,
@@ -175,6 +194,9 @@ def main() -> int:
             max_tokens=args.max_tokens,
             concurrency=effective_concurrency,
         )
+        _flush()
+        print("[run_eval] Completed care_bench", flush=True)
+
         if "general_regression" not in summary["results"]:
             comp_gsm_limit = (
                 args.gsm8k_limit
@@ -189,9 +211,10 @@ def main() -> int:
                 max_tokens=args.max_tokens,
                 concurrency=effective_concurrency,
             )
+            _flush()
+            print("[run_eval] Completed general_regression", flush=True)
 
-    out_path = args.output_dir / f"eval_{args.suite}_summary.json"
-    out_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    _flush()
     print(f"Wrote evaluation summary to {out_path}")
     print(json.dumps(summary["results"], indent=2))
     return 0

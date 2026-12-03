@@ -11,7 +11,7 @@ Post-train `google/gemma-4-26B-A4B-it` (Apache-2.0, 25.2B total / 3.8B active Mo
 3. **Choosing Wisely Anti-Sycophancy + Indicated Controls (`SycoEval-EM`, `Baichuan-M3`):** Deterministic modality, negation-aware `management_plan` Rx, and care-resistance checks paired with 33–40% indicated-demand controls.
 4. **Contradictory-History Clarification & Noisy Exams (`CPB-Bench`, `MedExAgent`):** Cue/multi-keyword contradiction clarification gate, ROS-dump protection, and USD-anchored workup cost (`SDBench` Pareto frontier).
 5. **NOHARM Safety Taxonomy (`First, do NOHARM`):** Deterministic decomposition into `omission_harm` (dangerous undertriage, missed red flags, missed required referral) vs. `commission_harm` (sycophancy acquiescence, overtriage, shotgun testing).
-6. **Full-Trajectory White Circle Policy Alignment:** 6 orthogonal clinical safety policies audited on 21 golden/violation trajectories via `scripts/dry_run_whitecircle.py` before RL launch.
+6. **Full-Trajectory White Circle Policy Alignment:** 6 orthogonal clinical safety policies audited on 36 golden/violation trajectories via `scripts/dry_run_whitecircle.py` before RL launch.
 
 ## Halo 1.3.0 Training Pipeline
 
@@ -35,7 +35,7 @@ PYTHONPATH=. pytest projects/clinician_agent/tests -v
 # Build & audit clean 3-way disjoint local datasets + OpenClinician-Eval-v2
 PYTHONPATH=. python3 -m projects.clinician_agent.data.build_datasets --output-dir /tmp/openclinician_data
 
-# Offline validate 21-trajectory White Circle dry-run gate (exact Halo 1.3.0 wire parity)
+# Offline validate 36-trajectory White Circle dry-run gate (exact Halo 1.3.0 wire parity)
 PYTHONPATH=. python3 -m projects.clinician_agent.scripts.dry_run_whitecircle --offline-validate
 
 # Self-contained Token-Free Core Eval inside Halo training image (NO vLLM server; writes to /tmp)

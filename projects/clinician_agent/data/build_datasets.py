@@ -301,6 +301,7 @@ def main() -> int:
     parser.add_argument("--eval-count", type=int, default=None)
     parser.add_argument("--extra-train", type=Path, action="append", default=[])
     parser.add_argument("--eval-corpus", type=Path, action="append", default=[])
+    parser.add_argument("--max-ddxplus-fraction", type=float, default=0.25)
     args = parser.parse_args()
 
     report = build_all_datasets(
@@ -310,6 +311,7 @@ def main() -> int:
         eval_count=args.eval_count,
         extra_train_paths=args.extra_train,
         external_eval_paths=args.eval_corpus,
+        max_ddxplus_fraction=args.max_ddxplus_fraction,
     )
     print(json.dumps(report, indent=2))
     return 0

@@ -121,11 +121,19 @@ if modal is not None:
         out_dir = f"/mnt/halo/checkpoints/{output_subdir}"
 
         # Override YAML dataset via a temporary copy because Halo disallows CLI dataset overrides.
+        import re
+
         patched = Path("/tmp/sft_modal.yaml")
         text = cfg_path.read_text(encoding="utf-8")
-        if PLACEHOLDER_DATASET_ID not in text:
-            raise RuntimeError(f"Expected placeholder {PLACEHOLDER_DATASET_ID!r} in {cfg_path}")
-        patched.write_text(text.replace(PLACEHOLDER_DATASET_ID, resolved_dataset), encoding="utf-8")
+        updated, n_sub = re.subn(
+            r"(?m)^(dataset:\s*\n-\s+)\S+",
+            rf"\g<1>{resolved_dataset}",
+            text,
+            count=1,
+        )
+        if n_sub != 1:
+            raise RuntimeError(f"Could not patch `dataset:` entry in {cfg_path}")
+        patched.write_text(updated, encoding="utf-8")
 
         cmd = [
             "torchrun",

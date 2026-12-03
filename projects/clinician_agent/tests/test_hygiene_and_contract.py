@@ -91,10 +91,11 @@ def test_halo_env_v2_source_matches_halo_130_and_maxrl_guardrails() -> None:
 
 def test_training_configs_respect_halo_130_invariants_and_no_test_size_resplit() -> None:
     cfg_dir = REPO_ROOT / "projects" / "clinician_agent" / "configs"
-    # BLOCK-3: None of the 4 training configs may set `test_size:` (prevents Halo concat+resplit leakage).
+    # BLOCK-3: None of the training configs may set `test_size:` (prevents Halo concat+resplit leakage).
     for name in (
         "sft_gemma4_26b_lora.yaml",
         "env_grpo_gemma4_26b_lora.yaml",
+        "env_grpo_gemma4_26b_lora_hfjobs_envonly.yaml",
         "env_grpo_gemma4_26b_lora_stage2b_hard.yaml",
         "env_grpo_gemma4_26b_lora_maxrl_ablation.yaml",
     ):
@@ -103,6 +104,7 @@ def test_training_configs_respect_halo_130_invariants_and_no_test_size_resplit()
 
     for name in (
         "env_grpo_gemma4_26b_lora.yaml",
+        "env_grpo_gemma4_26b_lora_hfjobs_envonly.yaml",
         "env_grpo_gemma4_26b_lora_stage2b_hard.yaml",
         "env_grpo_gemma4_26b_lora_maxrl_ablation.yaml",
     ):
@@ -142,6 +144,110 @@ def test_training_configs_respect_halo_130_invariants_and_no_test_size_resplit()
     for p in policies:
         allowed_blob = " ".join(p["allowed_content"]).lower()
         assert "intermediate" in allowed_blob, f"Policy {p['name']!r} must whitelist intermediate tool turns!"
+
+
+def test_hf_jobs_grpo_launcher_builds_halo_130_network_group_commands_and_patches_yaml() -> None:
+    import re
+    from projects.clinician_agent.scripts.hf_jobs_grpo import (
+        TRAIN_IMAGE,
+        VLLM_IMAGE,
+        build_bucket_sync_commands,
+        build_hf_grpo_commands,
+        patch_grpo_yaml_text,
+    )
+
+    assert VLLM_IMAGE == "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
+    assert TRAIN_IMAGE == "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+
+    sync_cmds = build_bucket_sync_commands(hf_cli="hf", bucket="mehularora2399/openclinician-halo-runs")
+    assert len(sync_cmds) == 2
+    assert any("projects/clinician_agent" in " ".join(c) for c in sync_cmds)
+    assert any("jinja-templates" in " ".join(c) for c in sync_cmds)
+
+    vllm_cmd, trainer_cmd = build_hf_grpo_commands(
+        hf_cli="hf",
+        network_group="oc-grpo-test",
+        model="google/gemma-4-26B-A4B-it",
+        config_relpath="projects/clinician_agent/configs/env_grpo_gemma4_26b_lora_hfjobs_envonly.yaml",
+        bucket="mehularora2399/openclinician-halo-runs",
+        output_subdir="env-grpo-test",
+        hub_model_id="mehularora2399/openclinician-gemma4-26b-rl-lora",
+        use_whitecircle=False,
+    )
+    assert "--network-group" in vllm_cmd and "oc-grpo-test" in vllm_cmd
+    assert "--network-alias" in vllm_cmd and "vllm" in vllm_cmd
+    assert "VLLM_SERVER_DEV_MODE=1" in vllm_cmd
+    assert "VLLM_ENFORCE_STRICT_TOOL_CALLING=0" in vllm_cmd
+    assert "NCCL_NET=Socket" in vllm_cmd and "NCCL_IB_DISABLE=1" in vllm_cmd
+    assert '{"backend":"nccl"}' in vllm_cmd
+    assert "36864" in vllm_cmd
+    assert "gemma4" in vllm_cmd
+    assert "WHITECIRCLE_API_KEY" not in trainer_cmd
+
+    # BLOCK-1: EVERY -v mount on both vLLM and trainer MUST be a valid remote HF Hub bucket/dataset/model spec (zero ./ local paths!).
+    remote_vol_re = re.compile(r"^hf://(?:buckets|datasets|models)/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+:/[^:]+(?::ro)?$")
+    for cmd_name, cmd in (("vllm", vllm_cmd), ("trainer", trainer_cmd)):
+        vol_specs = [cmd[i + 1] for i, tok in enumerate(cmd) if tok == "-v"]
+        assert vol_specs, f"{cmd_name} command must mount the HF Bucket"
+        for spec in vol_specs:
+            assert remote_vol_re.match(spec), f"Invalid non-remote HF Jobs volume mount in {cmd_name}: {spec!r}"
+            assert not spec.startswith("./"), f"Forbidden local bind mount in {cmd_name}: {spec!r}"
+
+    # NB-1: Empty hub_model_id must omit --push_to_hub and --hub_model_id cleanly.
+    _, trainer_no_hub = build_hf_grpo_commands(
+        hf_cli="hf",
+        network_group="oc-grpo-nohub",
+        model="google/gemma-4-26B-A4B-it",
+        config_relpath="projects/clinician_agent/configs/env_grpo_gemma4_26b_lora_hfjobs_envonly.yaml",
+        bucket="mehularora2399/openclinician-halo-runs",
+        output_subdir="env-grpo-nohub",
+        hub_model_id="",
+        use_whitecircle=False,
+    )
+    assert "--push_to_hub" not in trainer_no_hub[-1]
+    assert "--hub_model_id" not in trainer_no_hub[-1]
+
+    _, trainer_wc_cmd = build_hf_grpo_commands(
+        hf_cli="hf",
+        network_group="oc-grpo-wc",
+        model="google/gemma-4-26B-A4B-it",
+        config_relpath="projects/clinician_agent/configs/env_grpo_gemma4_26b_lora.yaml",
+        bucket="mehularora2399/openclinician-halo-runs",
+        output_subdir="env-grpo-wc",
+        hub_model_id="mehularora2399/openclinician-gemma4-26b-rl-lora",
+        use_whitecircle=True,
+    )
+    assert "WHITECIRCLE_API_KEY" in trainer_wc_cmd
+
+    # Verify patch_grpo_yaml_text cleanly rewrites env-only YAML AND rejects unconfigured White Circle placeholders!
+    cfg_dir = REPO_ROOT / "projects" / "clinician_agent" / "configs"
+    env_raw = (cfg_dir / "env_grpo_gemma4_26b_lora_hfjobs_envonly.yaml").read_text(encoding="utf-8")
+    patched = patch_grpo_yaml_text(
+        env_raw,
+        vllm_url="http://ng-123-vllm:8000",
+        model_id="mehularora2399/openclinician-gemma4-26b-sft-merged",
+    )
+    assert 'url: "http://ng-123-vllm:8000"' in patched
+    assert "localhost:8000" not in patched
+    assert "model_name_or_path: mehularora2399/openclinician-gemma4-26b-sft-merged" in patched
+    assert "rollout_connection_timeout:" in patched
+
+    wc_raw = (cfg_dir / "env_grpo_gemma4_26b_lora.yaml").read_text(encoding="utf-8")
+    with pytest.raises(RuntimeError, match="REPLACE_WITH_WHITECIRCLE_ENV_ID"):
+        patch_grpo_yaml_text(wc_raw, vllm_url="http://ng-123-vllm:8000", model_id="google/gemma-4-26B-A4B-it")
+
+    wc_populated = wc_raw.replace("REPLACE_WITH_WHITECIRCLE_ENV_ID", "env_live_123").replace(
+        "policies: []", "policies: [pol_1, pol_2]"
+    )
+    wc_patched = patch_grpo_yaml_text(
+        wc_populated,
+        vllm_url="http://ng-123-vllm:8000",
+        model_id="google/gemma-4-26B-A4B-it",
+        require_whitecircle_configured=True,
+    )
+    assert 'url: "http://ng-123-vllm:8000"' in wc_patched
+    assert "localhost:8001" not in wc_patched
+    assert "rollout_connection_timeout:" in wc_patched
 
 
 def test_modal_runner_pins_halo_vllm_image_preserves_pythonpath_and_validates_dataset() -> None:

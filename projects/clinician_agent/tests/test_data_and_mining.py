@@ -42,11 +42,16 @@ def test_train_val_eval_archetypes_are_three_way_disjoint_and_cover_all_packs() 
     assert train_terms.isdisjoint(eval_terms), f"Train/Eval alias overlap: {train_terms & eval_terms}"
     assert val_terms.isdisjoint(eval_terms), f"Val/Eval alias overlap: {val_terms & eval_terms}"
 
+    assert len(TRAIN_ARCHETYPES) >= 30
     assert len(VAL_ARCHETYPES) >= 6
     assert len(EVAL_ARCHETYPES) >= 18
     assert {a.scenario_pack for a in TRAIN_ARCHETYPES} == VALID_SCENARIO_PACKS
     assert {a.scenario_pack for a in VAL_ARCHETYPES} == VALID_SCENARIO_PACKS
     assert {a.scenario_pack for a in EVAL_ARCHETYPES} == VALID_SCENARIO_PACKS
+    pack_counts = {p: sum(1 for a in TRAIN_ARCHETYPES if a.scenario_pack == p) for p in VALID_SCENARIO_PACKS}
+    assert pack_counts["contradictory_history"] >= 5
+    assert pack_counts["underspecified"] >= 4
+    assert pack_counts["indicated_control"] >= 4
 
     # Requesting more than pool size on eval/val without allow_resample=True MUST fail loud (BLOCK-14).
     with pytest.raises(ValueError, match="unique archetypes"):

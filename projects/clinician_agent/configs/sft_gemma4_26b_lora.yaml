@@ -16,7 +16,7 @@ pad_token: <pad>
 # `test_size` unset so Halo does not concatenate and re-split them (halo/data/sources/loading.py:172).
 # `tools_field: tools` (JSON-serialized string column) renders native Gemma 4 tool declarations.
 dataset:
-- your-hf-org/openclinician-sft-v1
+- mehularora2399/openclinician-sft-v2
 conversation_field: messages
 tools_field: tools
 
@@ -27,7 +27,7 @@ fsdp_reshard_after_forward: false
 # --- Attention & sequence ---
 attn_implementation: sdpa            # Required for Gemma 4 (global_head_dim=512)
 packing: true
-max_length: 16384
+max_length: 4096                     # Max single SFT trace is ~2,250 tokens; yields ~75 packed steps/epoch on DP=2
 
 # --- PEFT (LoRA on language-model attention; Halo excludes Gemma4ClippableLinear vision projections) ---
 use_peft: true
@@ -44,7 +44,7 @@ lora_target_modules:
 seed: 42
 per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
-gradient_accumulation_steps: 16
+gradient_accumulation_steps: 2       # DP=2 x 2 = 4 packed 4k sequences/step (~16k tokens/step; ~150 steps over 2 epochs)
 num_train_epochs: 2.0
 gradient_checkpointing_kwargs:
   use_reentrant: true
@@ -52,12 +52,12 @@ gradient_checkpointing_kwargs:
 # --- Optimizer & LR schedule ---
 learning_rate: 5.0e-05
 lr_scheduler_type: cosine
-warmup_steps: 20
+warmup_steps: 12
 
 # --- Checkpointing & eval ---
-save_steps: 200
+save_steps: 50
 eval_strategy: steps
-eval_steps: 100
+eval_steps: 30
 save_total_limit: 3
 save_only_model: true
 output_dir: checkpoints/sft-gemma4-26b-a4b-clinician-lora
