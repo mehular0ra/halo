@@ -1,0 +1,28 @@
+{
+  "command": [
+    "python3",
+    "-m",
+    "projects.clinician_agent.eval.run_eval",
+    "--backend",
+    "hf",
+    "--suite",
+    "openclinician",
+    "--model",
+    "/mnt/halo/checkpoints/merged-rl-stage2b-wc-v22",
+    "--seeds",
+    "42",
+    "--temperature",
+    "0.0",
+    "--max-tokens",
+    "4608",
+    "--thinking-token-budget",
+    "3072",
+    "--output-dir",
+    "/__modal/volumes/vo-dmR3PJKZPolAUN2NYwWp8u/artifacts/hf-eval-verify-stage2b-2case",
+    "--eval-count",
+    "2"
+  ],
+  "elapsed_seconds": 219.26,
+  "returncode": 0,
+  "strip_tokens": true
+}

@@ -661,6 +661,30 @@ def test_hf_eval_verify_command_and_openclinician_suite() -> None:
     assert "--nota-limit" not in cmd and "--gsm8k-limit" not in cmd
 
 
+def test_submission_finetune_command_and_demo_endpoint_security(monkeypatch: pytest.MonkeyPatch) -> None:
+    import shlex
+    import sys
+
+    from projects.clinician_agent.scripts import hf_jobs_grpo
+
+    sub = load_submission_yaml(REPO_ROOT / "competition" / "submission.yaml")
+    tokens = shlex.split(sub["finetune"]["command"])
+    assert tokens[:2] == ["python3", "projects/clinician_agent/scripts/hf_jobs_grpo.py"]
+    monkeypatch.setenv("WHITECIRCLE_API_KEY", "dryrun-placeholder-value")
+    monkeypatch.setattr(sys, "argv", ["hf_jobs_grpo.py", *tokens[2:], "--dry-run"])
+    assert hf_jobs_grpo.main() == 0
+
+    for art in sub["artifacts"]:
+        assert (REPO_ROOT / art).is_file(), f"Missing artifact listed in submission.yaml: {art}"
+
+    demo_html = (REPO_ROOT / "projects" / "clinician_agent" / "demo" / "index.html").read_text(encoding="utf-8")
+    assert "parseSafeEndpointUrl" in demo_html
+    assert ".modal.run" in demo_html
+    assert "5-gram eval containment" in demo_html
+    assert "8-gram" not in demo_html
+
+
+
 
 
 

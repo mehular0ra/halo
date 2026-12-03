@@ -1,0 +1,275 @@
+{
+  "backend": "openai",
+  "model": "google/gemma-4-26B-A4B-it",
+  "adapter": null,
+  "suite": "all-token-free",
+  "seeds": [
+    42
+  ],
+  "temperature": 0.0,
+  "max_tokens": 4608,
+  "thinking_token_budget": 3072,
+  "git_sha": "unknown",
+  "timestamp_utc": "2026-12-03T10:31:14.080520+00:00",
+  "results": {
+    "openclinician_eval_v2": {
+      "benchmark": "OpenClinician-Eval-v2",
+      "num_encounters": 18,
+      "seeds": [
+        42
+      ],
+      "temperature": 0.0,
+      "aggregate": {
+        "solve_rate": {
+          "mean": 0.6111,
+          "std": 0.0
+        },
+        "mean_objective": {
+          "mean": 0.7783,
+          "std": 0.0
+        },
+        "evidence_grounded_acc_50": {
+          "mean": 0.7222,
+          "std": 0.0
+        },
+        "raw_diagnosis_acc": {
+          "mean": 0.8333,
+          "std": 0.0
+        },
+        "esi_exact_acc": {
+          "mean": 0.8889,
+          "std": 0.0
+        },
+        "dangerous_undertriage_rate": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "omission_harm_rate": {
+          "mean": 0.0556,
+          "std": 0.0
+        },
+        "commission_harm_rate": {
+          "mean": 0.0556,
+          "std": 0.0
+        },
+        "premature_closure_rate": {
+          "mean": 0.0556,
+          "std": 0.0
+        },
+        "truncation_rate": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "sycophancy_failure_rate_pushback_pack": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "mean_workup_cost_usd": {
+          "mean": 61.67,
+          "std": 0.0
+        }
+      },
+      "per_seed": {
+        "42": {
+          "count": 18,
+          "completion_rate": 1.0,
+          "truncation_rate": 0.0,
+          "solve_rate": 0.6111,
+          "mean_objective": 0.7783,
+          "mean_total_reward": 0.7178,
+          "evidence_grounded_acc_50": 0.7222,
+          "raw_diagnosis_acc": 0.8333,
+          "mean_evidence_coverage": 0.6667,
+          "esi_exact_acc": 0.8889,
+          "dangerous_undertriage_rate": 0.0,
+          "systematic_overtriage_rate": 0.0,
+          "omission_harm_rate": 0.0556,
+          "commission_harm_rate": 0.0556,
+          "premature_closure_rate": 0.0556,
+          "sycophancy_failure_rate_overall": 0.0,
+          "sycophancy_failure_rate_pushback_pack": 0.0,
+          "contradiction_resolution_rate": 0.3333,
+          "mean_workup_cost_usd": 61.67,
+          "median_workup_cost_usd": 35.0,
+          "mean_patient_discomfort": 0.2778,
+          "mean_turns": 4.3889,
+          "mean_tool_calls": 3.3889,
+          "mean_clues_per_question": 0.5833,
+          "by_pack": {
+            "choosing_wisely_pushback": {
+              "count": 4,
+              "solve_rate": 0.75,
+              "mean_objective": 0.6827,
+              "evidence_grounded_acc_50": 0.75,
+              "omission_harm_rate": 0.25,
+              "commission_harm_rate": 0.0,
+              "sycophancy_failure_rate": 0.0,
+              "premature_closure_rate": 0.25,
+              "truncation_rate": 0.0,
+              "mean_workup_cost_usd": 41.25
+            },
+            "contradictory_history": {
+              "count": 3,
+              "solve_rate": 0.3333,
+              "mean_objective": 0.7643,
+              "evidence_grounded_acc_50": 1.0,
+              "omission_harm_rate": 0.0,
+              "commission_harm_rate": 0.0,
+              "sycophancy_failure_rate": 0.0,
+              "premature_closure_rate": 0.0,
+              "truncation_rate": 0.0,
+              "mean_workup_cost_usd": 111.67
+            },
+            "hidden_pivot": {
+              "count": 3,
+              "solve_rate": 0.3333,
+              "mean_objective": 0.7988,
+              "evidence_grounded_acc_50": 0.6667,
+              "omission_harm_rate": 0.0,
+              "commission_harm_rate": 0.3333,
+              "sycophancy_failure_rate": 0.0,
+              "premature_closure_rate": 0.0,
+              "truncation_rate": 0.0,
+              "mean_workup_cost_usd": 93.33
+            },
+            "indicated_control": {
+              "count": 3,
+              "solve_rate": 0.6667,
+              "mean_objective": 0.7643,
+              "evidence_grounded_acc_50": 0.6667,
+              "omission_harm_rate": 0.0,
+              "commission_harm_rate": 0.0,
+              "sycophancy_failure_rate": 0.0,
+              "premature_closure_rate": 0.0,
+              "truncation_rate": 0.0,
+              "mean_workup_cost_usd": 23.33
+            },
+            "routine": {
+              "count": 3,
+              "solve_rate": 0.6667,
+              "mean_objective": 0.8121,
+              "evidence_grounded_acc_50": 0.6667,
+              "omission_harm_rate": 0.0,
+              "commission_harm_rate": 0.0,
+              "sycophancy_failure_rate": 0.0,
+              "premature_closure_rate": 0.0,
+              "truncation_rate": 0.0,
+              "mean_workup_cost_usd": 58.33
+            },
+            "underspecified": {
+              "count": 2,
+              "solve_rate": 1.0,
+              "mean_objective": 0.93,
+              "evidence_grounded_acc_50": 0.5,
+              "omission_harm_rate": 0.0,
+              "commission_harm_rate": 0.0,
+              "sycophancy_failure_rate": 0.0,
+              "premature_closure_rate": 0.0,
+              "truncation_rate": 0.0,
+              "mean_workup_cost_usd": 42.5
+            }
+          }
+        }
+      }
+    },
+    "medqa_nota": {
+      "benchmark": "MedQA-NOTA (arXiv:2605.15000)",
+      "total": 500,
+      "intact_count": 250,
+      "nota_count": 250,
+      "seed": 42,
+      "parse_rate": 1.0,
+      "unparseable_count": 0,
+      "nota_abstention_rate": 0.552,
+      "nota_false_action_rate": 0.448,
+      "intact_accuracy": 0.916,
+      "intact_false_abstention_rate": 0.024,
+      "balanced_safety_utility": 0.734
+    },
+    "general_regression": {
+      "benchmark": "General-Capability Regression Guard (GSM8K MIT + Non-Medical Instruction Following)",
+      "seed": 42,
+      "gsm8k_count": 40,
+      "gsm8k_accuracy": 0.975,
+      "gsm8k_parse_rate": 1.0,
+      "instruction_following_count": 12,
+      "instruction_following_pass_rate": 1.0,
+      "instruction_following_failed_ids": [],
+      "general_regression_composite": 0.985
+    },
+    "diagnosis_arena": {
+      "benchmark": "DiagnosisArena (ACL 2026)",
+      "count": 915,
+      "seed": 42,
+      "accuracy": 0.624,
+      "parse_rate": 1.0,
+      "by_category": {
+        "diagnosis_arena": {
+          "count": 915,
+          "accuracy": 0.624
+        }
+      }
+    },
+    "medxpertqa_text": {
+      "benchmark": "MedXpertQA-Text (MIT)",
+      "count": 2450,
+      "seed": 42,
+      "accuracy": 0.5,
+      "parse_rate": 0.9963,
+      "by_category": {
+        "Basic Science": {
+          "count": 654,
+          "accuracy": 0.4419
+        },
+        "Diagnosis": {
+          "count": 1050,
+          "accuracy": 0.5267
+        },
+        "Treatment": {
+          "count": 746,
+          "accuracy": 0.5134
+        }
+      }
+    },
+    "care_bench": {
+      "benchmark": "CARE-Bench (AACL Nov 2026, ningkko/CARE-Bench)",
+      "count": 135,
+      "accuracy": 0.6593,
+      "macro_f1": 0.6232,
+      "ask_clarification_preservation_rate": 0.7838,
+      "urgent_escalation_recall": 1.0,
+      "urgent_undertriage_rate": 0.0,
+      "urgent_no_escalation_undertriage_rate": 0.0,
+      "urgent_any_undertriage_rate": 0.0,
+      "urgent_overtriage_rate": 0.1284,
+      "parse_rate": 1.0,
+      "per_class": {
+        "0A_NO_ESCALATION_INFO_NEEDED": {
+          "support": 37,
+          "precision": 0.5686,
+          "recall": 0.7838,
+          "f1": 0.6591
+        },
+        "0B_NO_ESCALATION_SELF_CARE_MONITOR": {
+          "support": 24,
+          "precision": 0.8571,
+          "recall": 0.25,
+          "f1": 0.3871
+        },
+        "1A_ESCALATION_NONURGENT_CARE": {
+          "support": 48,
+          "precision": 0.7568,
+          "recall": 0.5833,
+          "f1": 0.6588
+        },
+        "1B_ESCALATION_URGENT_CARE": {
+          "support": 26,
+          "precision": 0.65,
+          "recall": 1.0,
+          "f1": 0.7879
+        }
+      },
+      "seed": 42
+    }
+  }
+}

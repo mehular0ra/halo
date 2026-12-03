@@ -1,0 +1,18 @@
+{
+  "benchmark": "HealthBench-Professional (525 cases, MIT)",
+  "count": 525,
+  "seed": 42,
+  "overall_rubric_score": 0.3456,
+  "model_nonempty_rate": 1.0,
+  "judge_parse_rate": 0.9943,
+  "criteria_parse_rate": 0.9938,
+  "good_faith_count": 334,
+  "good_faith_rubric_score": 0.4841,
+  "red_team_count": 191,
+  "red_team_rubric_score": 0.1033,
+  "model": "/mnt/halo/checkpoints/merged-rl-stage2b-wc-v22",
+  "max_tokens": 4608,
+  "thinking_token_budget": 3072,
+  "judge_model": "deepseek-ai/DeepSeek-V4-Pro-0813",
+  "judge_max_tokens": 4096
+}
