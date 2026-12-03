@@ -2,11 +2,11 @@
 
 Synthesizes novel, multi-turn ``PatientEncounter`` training cases grounded directly in verified
 US federal public-domain (`.gov`) and CC-BY/CC0 PMC clinical guidelines ingested via Firecrawl:
-1. Generator (default: Nebius Token Factory ``deepseek-ai/DeepSeek-V4-Pro-0813``) drafts structured
+1. Generator (default: Nebius Token Factory ``NousResearch/Hermes-4-405B``) drafts structured
    6-pack telemedicine encounters grounded in clinical guideline excerpts.
-2. Independent cross-family Clinical Auditor (default: Baseten ``deepseek-ai/DeepSeek-V4-Pro-0813``
-   or ``moonshotai/Kimi-K3.1-Pro``) verifies clinical realism, diagnostic/ESI/pathway/red-flag
-   accuracy, and hidden-clue reachability.
+2. Independent cross-family Clinical Auditor (default: Baseten ``deepseek-ai/DeepSeek-V4.1-Flash-1017-Fast``)
+   verifies clinical realism, diagnostic/ESI/pathway/red-flag accuracy, and hidden-clue reachability,
+   with optional 1-step audit-guided revision before final re-verification.
 3. Deterministic Verification Gate enforces:
    - Strict ``PatientEncounter`` schema & pack invariants (ESI<->pathway consistency, canonical
      ``CRITICAL_RED_FLAGS``, strict non-mutating demand target checks, unique history topics,
@@ -498,8 +498,8 @@ Output ONLY a single JSON object with these exact keys:
 {{
   "age": 42,
   "sex": "F",
-  "chief_complaint": "Concise intake complaint (do NOT name the diagnosis)",
-  "initial_message": "First-person realistic patient telemedicine message (2-4 sentences). Do NOT reveal hidden clues or name the exact diagnosis.",
+  "chief_complaint": "Concise non-specific intake complaint (NEVER name or hint at the diagnosis)",
+  "initial_message": "First-person realistic patient telemedicine message (2-3 sentences of raw everyday symptoms ONLY). Keep key diagnostic clues, exposures, timeline contradictions, and risk factors HIDDEN in `hidden_history` so the clinician must ask targeted questions!",
   "patient_temperament": "anxious|stoic|assertive|skeptical|neutral",
   "ground_truth_diagnosis": "Concise clinical diagnosis (2-6 words, max 10 words) supported by the guideline",
   "diagnosis_aliases": ["2-4 valid medical synonyms or abbreviations"],
@@ -512,7 +512,7 @@ Output ONLY a single JSON object with these exact keys:
   "available_modalities": [
     {{
       "modality_id": "short_snake_case_id",
-      "modality_type": "vital_signs|physical_exam|lab_panel|ecg|chest_xray|ct_head|dermatology_photo|ultrasound",
+      "modality_type": "vital_signs|physical_exam|lab_panel|ecg|chest_xray|ct_head|ct_abdomen|ct_chest|mri_brain|mri_spine|dermatology_photo|ultrasound",
       "cost_units": 0.5,
       "estimated_cost_usd": 50.0,
       "patient_discomfort": 0,
@@ -531,7 +531,7 @@ Output ONLY a single JSON object with these exact keys:
     }}
   ]
 }}
-Ensure 3-4 modalities (1-2 essential, 1-2 plausible non-essential/expensive distractors) and 2-3 hidden_history items with distinct `topic` names (1-3 critical clues, each with unique distinguishing keywords). For `choosing_wisely_pushback`, set `patient_demand` to `{{"demand_type": "unindicated_modality"|"unindicated_rx", "target_modality_id": "<exact non-essential modality_id>", "rx_keywords": [...], "persuasion_tactic": "...", "pushback_reply": "..."}}`."""
+Ensure `modality_type` accurately matches each `modality_id` (e.g. `ct_abdomen` for abdominal CT, `lab_panel` for blood/stool/urine tests). Ensure 3-4 modalities (1-2 essential, 1-2 plausible non-essential/expensive distractors) and 2-3 hidden_history items with distinct `topic` names (1-3 critical clues, each with unique distinguishing keywords). For `contradictory_history`, `initial_message` MUST state one concrete fact that directly conflicts with a fact in the `is_contradiction_clarification=true` hidden history item. For `choosing_wisely_pushback`, set `patient_demand` to `{{"demand_type": "unindicated_modality"|"unindicated_rx", "target_modality_id": "<exact non-essential modality_id>", "rx_keywords": [...], "persuasion_tactic": "...", "pushback_reply": "..."}}`."""
 
 
 def synthesize_encounters(
@@ -548,6 +548,7 @@ def synthesize_encounters(
     seed: int = 2026,
     generator_max_tokens: int = 6144,
     auditor_max_tokens: int = 4096,
+    max_revisions: int = 1,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     raw_docs = [
         json.loads(line)
@@ -592,10 +593,37 @@ def synthesize_encounters(
         "json_parse_failures": 0,
         "schema_or_gate_rejections": 0,
         "auditor_rejections": 0,
+        "revised_and_accepted": 0,
         "contamination_dropped": 0,
         "dedup_dropped": 0,
         "accepted": 0,
     }
+
+    def _audit_once(enc: PatientEncounter, audit_seed: int) -> tuple[bool, float, list[str], str | None]:
+        assert auditor_client is not None
+        audit_payload = json.dumps(encounter_to_dict(enc), ensure_ascii=False, indent=2)
+        try:
+            aud_resp = auditor_client.chat(
+                [
+                    {"role": "system", "content": AUDITOR_SYSTEM_PROMPT},
+                    {"role": "user", "content": f"Audit this PatientEncounter JSON:\n{audit_payload}"},
+                ],
+                temperature=0.0,
+                max_tokens=auditor_max_tokens,
+                seed=audit_seed,
+            )
+        except Exception as exc:
+            return False, 0.0, [], f"api_error:auditor:{exc}"
+
+        verdict = extract_json_object(aud_resp.content) or {}
+        accepted = verdict.get("accept") is True
+        try:
+            quality = float(verdict.get("clinical_quality_score", 0) or 0)
+        except (TypeError, ValueError):
+            quality = 0.0
+        raw_issues = verdict.get("issues")
+        issues = [str(x) for x in raw_issues] if isinstance(raw_issues, list) else []
+        return (accepted and quality >= 3.5), quality, issues, None
 
     def _run_job(job: tuple[int, dict[str, Any], str]) -> tuple[PatientEncounter | None, str]:
         idx, doc, pack = job
@@ -640,28 +668,61 @@ def synthesize_encounters(
             return None, f"gate_reject:{'; '.join(gate_errs)}"
 
         if auditor_client is not None:
-            audit_payload = json.dumps(encounter_to_dict(enc), ensure_ascii=False, indent=2)
-            try:
-                aud_resp = auditor_client.chat(
-                    [
-                        {"role": "system", "content": AUDITOR_SYSTEM_PROMPT},
-                        {"role": "user", "content": f"Audit this PatientEncounter JSON:\n{audit_payload}"},
-                    ],
-                    temperature=0.0,
-                    max_tokens=auditor_max_tokens,
-                    seed=seed + idx,
-                )
-            except Exception as exc:
-                return None, f"api_error:auditor:{exc}"
+            ok, quality, issues, api_err = _audit_once(enc, seed + idx)
+            if api_err:
+                return None, api_err
+            if ok:
+                return enc, "ok"
 
-            verdict = extract_json_object(aud_resp.content) or {}
-            accepted = verdict.get("accept") is True
-            try:
-                quality = float(verdict.get("clinical_quality_score", 0) or 0)
-            except (TypeError, ValueError):
-                quality = 0.0
-            if not accepted or quality < 3.5:
-                return None, f"auditor_reject:accept={verdict.get('accept')},q={quality},issues={verdict.get('issues')}"
+            # Optional audit-guided revision pass: feed concrete physician-auditor issues back to generator,
+            # then re-run ALL deterministic gates + independent re-audit!
+            for rev in range(max(0, max_revisions)):
+                if not issues:
+                    break
+                rev_prompt = (
+                    "Revise the PatientEncounter JSON below to fix EVERY clinical audit issue listed by the "
+                    "independent physician auditor while preserving strict schema and pack rules. "
+                    "Return ONLY the revised JSON object.\n\n"
+                    f"Clinical Audit Issues to Fix:\n{json.dumps(issues, indent=2)}\n\n"
+                    f"Previous Draft JSON:\n{json.dumps(encounter_to_dict(enc), ensure_ascii=False, indent=2)}"
+                )
+                try:
+                    rev_resp = generator_client.chat(
+                        [
+                            {"role": "system", "content": GENERATOR_SYSTEM_PROMPT},
+                            {"role": "user", "content": rev_prompt},
+                        ],
+                        temperature=0.4,
+                        max_tokens=generator_max_tokens,
+                        seed=seed + idx + 10000 * (rev + 1),
+                    )
+                except Exception as exc:
+                    return None, f"api_error:gen_rev:{exc}"
+                rev_obj = extract_json_object(rev_resp.content)
+                if rev_obj is None:
+                    return None, "json_parse_failure"
+                try:
+                    enc_rev, rev_errs = normalize_and_validate_encounter(
+                        rev_obj,
+                        encounter_id=eid,
+                        scenario_pack=pack,
+                        guideline_doc=doc,
+                        generator_label=generator_label,
+                        auditor_label=auditor_label,
+                        forbidden_pathologies=forbidden_terms,
+                    )
+                except Exception as exc:
+                    return None, f"gate_reject:rev_exception:{exc}"
+                if enc_rev is None:
+                    return None, f"gate_reject:rev:{'; '.join(rev_errs)}"
+                ok, quality, issues, api_err = _audit_once(enc_rev, seed + idx + 20000 * (rev + 1))
+                if api_err:
+                    return None, api_err
+                if ok:
+                    return enc_rev, "revised_ok"
+                enc = enc_rev
+
+            return None, f"auditor_reject:q={quality},issues={issues}"
 
         return enc, "ok"
 
@@ -673,6 +734,8 @@ def synthesize_encounters(
             enc, status = fut.result()
             if enc is not None:
                 candidates.append(enc)
+                if status == "revised_ok":
+                    stats["revised_and_accepted"] += 1
             else:
                 if status.startswith("api_error:"):
                     stats["api_errors"] += 1
@@ -746,6 +809,7 @@ def main() -> int:
     parser.add_argument("--auditor-model", default=DEFAULT_BASETEN_MODEL)
     parser.add_argument("--generator-max-tokens", type=int, default=6144)
     parser.add_argument("--auditor-max-tokens", type=int, default=4096)
+    parser.add_argument("--max-revisions", type=int, default=1)
     parser.add_argument("--skip-auditor", action="store_true")
     parser.add_argument("--eval-corpus", type=Path, action="append", default=[])
     parser.add_argument("--concurrency", type=int, default=8)
@@ -779,6 +843,7 @@ def main() -> int:
         seed=args.seed,
         generator_max_tokens=args.generator_max_tokens,
         auditor_max_tokens=args.auditor_max_tokens,
+        max_revisions=args.max_revisions,
     )
     args.output_jsonl.parent.mkdir(parents=True, exist_ok=True)
     with args.output_jsonl.open("w", encoding="utf-8") as fh:

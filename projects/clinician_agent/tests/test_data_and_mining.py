@@ -438,12 +438,28 @@ def test_guideline_synthesizer_filters_admin_docs_heldout_collisions_and_auditor
         packs=["routine"],
         concurrency=1,
         seed=42,
+        max_revisions=0,
     )
     assert stats["auditor_rejections"] == 1
     assert stats["accepted"] == 1
     assert rows[0]["source_pmid"] == "pmc12596022"
     assert rows[0]["metadata"]["generator_model"] == "nebius:deepseek"
     assert rows[0]["metadata"]["auditor_model"] == "baseten:kimi"
+
+    rev_rows, rev_stats = synthesize_encounters(
+        gl_path,
+        generator_client=_FakeGen(),
+        auditor_client=_FakeAud(),
+        generator_label="nebius:hermes",
+        auditor_label="baseten:deepseek-flash",
+        target_count=1,
+        packs=["routine"],
+        concurrency=1,
+        seed=42,
+        max_revisions=1,
+    )
+    assert rev_stats["revised_and_accepted"] == 1
+    assert len(rev_rows) == 1
 
     with pytest.raises(RuntimeError, match="Synthesized 0 valid encounters"):
         synthesize_encounters(
@@ -456,6 +472,7 @@ def test_guideline_synthesizer_filters_admin_docs_heldout_collisions_and_auditor
             packs=["routine"],
             concurrency=1,
             seed=42,
+            max_revisions=1,
         )
 
 
