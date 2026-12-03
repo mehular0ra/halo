@@ -410,18 +410,20 @@ def main() -> int:
     parser.add_argument("--seeds", default="42")
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--max-turns", type=int, default=12)
-    parser.add_argument("--max-tokens", type=int, default=4096)
+    parser.add_argument("--max-tokens", type=int, default=4608)
+    parser.add_argument("--thinking-token-budget", type=int, default=3072)
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--output-json", type=Path, required=True)
     parser.add_argument("--traces-jsonl", type=Path, default=None)
     args = parser.parse_args()
 
     seeds = [int(s.strip()) for s in args.seeds.split(",") if s.strip()]
+    thinking_budget = args.thinking_token_budget if args.thinking_token_budget > 0 else None
     encounters = load_eval_encounters(args.dataset_jsonl, default_count=args.count)
     client: ChatClientProtocol = (
-        HuggingFaceLocalClient(args.model, adapter=args.adapter)
+        HuggingFaceLocalClient(args.model, adapter=args.adapter, thinking_token_budget=thinking_budget)
         if args.backend == "hf"
-        else OpenAICompatibleClient(args.base_url, args.model)
+        else OpenAICompatibleClient(args.base_url, args.model, thinking_token_budget=thinking_budget)
     )
     summary = evaluate_openclinician(
         client,
