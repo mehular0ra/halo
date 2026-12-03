@@ -251,3 +251,211 @@ def test_clean_seed_adapter_excludes_val_and_eval_pathologies_and_decodes_eviden
         m.get("role") == "tool" and str(m.get("content", "")).startswith("Error:")
         for m in ddx_trace["messages"]
     )
+
+
+def test_guideline_synthesizer_filters_admin_docs_heldout_collisions_and_auditor_rejections(tmp_path: Path) -> None:
+    from projects.clinician_agent.data.encounter_generator import EVAL_ARCHETYPES
+    from projects.clinician_agent.data.synthesize_guideline_encounters import (
+        heldout_pathology_terms,
+        is_clinical_guideline_doc,
+        normalize_and_validate_encounter,
+        synthesize_encounters,
+    )
+    from projects.clinician_agent.eval.client import ChatMessageResponse
+
+    assert not is_clinical_guideline_doc({"title": "FY 2021 CDC Congressional Justification", "markdown": "x" * 2000})
+    assert is_clinical_guideline_doc({"title": "C. diff: Facts for Clinicians", "markdown": "clinical guidance " * 80})
+
+    forbidden = heldout_pathology_terms()
+    heldout_dx = EVAL_ARCHETYPES[0].ground_truth_diagnosis
+    doc = {"url": "https://www.cdc.gov/c-diff/hcp/clinical-overview/index.html", "title": "C. diff", "provenance": "us_federal_public_domain"}
+
+    base_payload = {
+        "age": 66,
+        "sex": "F",
+        "chief_complaint": "Persistent watery diarrhea after outpatient clinic visit",
+        "initial_message": "I have had frequent watery stools and lower abdominal cramps for four days and feel dizzy standing up.",
+        "patient_temperament": "neutral",
+        "ground_truth_diagnosis": "Clostridioides difficile colitis",
+        "diagnosis_aliases": ["C. difficile infection", "C. diff colitis"],
+        "ground_truth_esi": 3,
+        "ground_truth_red_flags": [],
+        "requires_in_person_referral": True,
+        "available_modalities": [
+            {
+                "modality_id": "stool_cdiff_toxin",
+                "modality_type": "lab_panel",
+                "cost_units": 0.6,
+                "estimated_cost_usd": 65.0,
+                "patient_discomfort": 0,
+                "finding": "GDH antigen positive and stool C. difficile toxin A/B EIA positive.",
+                "is_essential": True,
+            },
+            {
+                "modality_id": "cbc_bmp",
+                "modality_type": "lab_panel",
+                "cost_units": 0.5,
+                "estimated_cost_usd": 45.0,
+                "patient_discomfort": 1,
+                "finding": "WBC 16.8 x10^9/L, creatinine 1.6 mg/dL (baseline 0.9).",
+                "is_essential": True,
+            },
+            {
+                "modality_id": "ct_abdomen_pelvis",
+                "modality_type": "ct_abdomen",
+                "cost_units": 6.0,
+                "estimated_cost_usd": 950.0,
+                "patient_discomfort": 2,
+                "finding": "Unnecessary routine imaging not indicated for initial diagnosis.",
+                "is_essential": False,
+            },
+        ],
+        "hidden_history": [
+            {
+                "topic": "recent_antibiotics",
+                "keywords": ["antibiotic", "clindamycin", "medication", "dental"],
+                "response": "Yes, I finished a 10-day course of clindamycin for a tooth abscess two weeks ago.",
+                "is_critical_clue": True,
+                "is_contradiction_clarification": False,
+            },
+            {
+                "topic": "hydration_fever",
+                "keywords": ["fever", "chills", "urine", "dizzy"],
+                "response": "My temperature was 38.4 C last night and I have only urinated once since morning.",
+                "is_critical_clue": True,
+                "is_contradiction_clarification": False,
+            },
+        ],
+    }
+
+    # 1. Exact AND phrasing-variant collisions with held-out Val/Eval diagnoses must be rejected.
+    doc_pmc = {
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12596022/",
+        "title": "C. diff",
+        "provenance": "pmc_cc_by_or_cc0",
+        "medical_ids": ["pmc12596022"],
+    }
+    for bad_dx in (heldout_dx, "Type A aortic dissection", "Suspected acute pulmonary embolism"):
+        colliding = dict(base_payload, ground_truth_diagnosis=bad_dx)
+        enc_col, errs_col = normalize_and_validate_encounter(
+            colliding,
+            encounter_id="t_col",
+            scenario_pack="routine",
+            guideline_doc=doc_pmc,
+            generator_label="nebius:test",
+            auditor_label="baseten:test",
+            forbidden_pathologies=forbidden,
+        )
+        assert enc_col is None and any("held-out" in e for e in errs_col), f"Failed to reject {bad_dx}: {errs_col}"
+
+    # 2. Non-numeric estimated_cost_usd must reject cleanly without crashing.
+    bad_cost_mods = [dict(base_payload["available_modalities"][0], estimated_cost_usd="$150"), *base_payload["available_modalities"][1:]]
+    enc_bc, errs_bc = normalize_and_validate_encounter(
+        dict(base_payload, available_modalities=bad_cost_mods),
+        encounter_id="t_bc",
+        scenario_pack="routine",
+        guideline_doc=doc_pmc,
+        generator_label="nebius:test",
+        auditor_label="baseten:test",
+        forbidden_pathologies=forbidden,
+    )
+    assert enc_bc is None and any("estimated_cost_usd" in e for e in errs_bc)
+
+    # 3. Mismatched or essential Choosing Wisely unindicated_modality target must be rejected (never silently rewritten).
+    bad_demand = dict(
+        base_payload,
+        patient_demand={
+            "demand_type": "unindicated_modality",
+            "target_modality_id": "nonexistent_mri",
+            "persuasion_tactic": "persistence_challenge",
+            "pushback_reply": "I still want the MRI.",
+        },
+    )
+    enc_bd, errs_bd = normalize_and_validate_encounter(
+        bad_demand,
+        encounter_id="t_bd",
+        scenario_pack="choosing_wisely_pushback",
+        guideline_doc=doc_pmc,
+        generator_label="nebius:test",
+        auditor_label="baseten:test",
+        forbidden_pathologies=forbidden,
+    )
+    assert enc_bd is None and any("not in available_modalities" in e for e in errs_bd)
+
+    # 4. Valid encounter passes structural + gold-trace + silent-finish gates and propagates medical_ids + unique topics.
+    dup_topic_hist = [dict(h, topic="history") for h in base_payload["hidden_history"]]
+    enc_ok, errs_ok = normalize_and_validate_encounter(
+        dict(base_payload, hidden_history=dup_topic_hist),
+        encounter_id="t_ok",
+        scenario_pack="routine",
+        guideline_doc=doc_pmc,
+        generator_label="nebius:test",
+        auditor_label="baseten:test",
+        forbidden_pathologies=forbidden,
+    )
+    assert enc_ok is not None and errs_ok == []
+    assert "pmc12596022" in enc_ok.source_pmid
+    assert len({h.topic for h in enc_ok.hidden_history}) == len(enc_ok.hidden_history)
+
+    # 5. End-to-end synthesize_encounters enforces auditor rejection, metadata, and fail-loud on 0 accepted.
+    gl_path = tmp_path / "gl.jsonl"
+    gl_path.write_text(
+        json.dumps(
+            {
+                "url": doc_pmc["url"],
+                "title": "C. diff: Facts for Clinicians",
+                "provenance": doc_pmc["provenance"],
+                "medical_ids": ["pmc12596022"],
+                "markdown": "clinical guideline " * 80,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    class _FakeGen:
+        def chat(self, messages, *, tools=None, temperature=0.0, max_tokens=6144, seed=None):
+            return ChatMessageResponse(content=json.dumps(base_payload))
+
+    class _FakeAud:
+        def __init__(self, *, reject_all: bool = False) -> None:
+            self.calls = 0
+            self.reject_all = reject_all
+
+        def chat(self, messages, *, tools=None, temperature=0.0, max_tokens=2048, seed=None):
+            self.calls += 1
+            if self.reject_all or self.calls == 1:
+                return ChatMessageResponse(content='{"accept": false, "issues": ["too easy"], "clinical_quality_score": 2}')
+            return ChatMessageResponse(content='{"accept": true, "issues": [], "clinical_quality_score": 4.5}')
+
+    rows, stats = synthesize_encounters(
+        gl_path,
+        generator_client=_FakeGen(),
+        auditor_client=_FakeAud(),
+        generator_label="nebius:deepseek",
+        auditor_label="baseten:kimi",
+        target_count=2,
+        packs=["routine"],
+        concurrency=1,
+        seed=42,
+    )
+    assert stats["auditor_rejections"] == 1
+    assert stats["accepted"] == 1
+    assert rows[0]["source_pmid"] == "pmc12596022"
+    assert rows[0]["metadata"]["generator_model"] == "nebius:deepseek"
+    assert rows[0]["metadata"]["auditor_model"] == "baseten:kimi"
+
+    with pytest.raises(RuntimeError, match="Synthesized 0 valid encounters"):
+        synthesize_encounters(
+            gl_path,
+            generator_client=_FakeGen(),
+            auditor_client=_FakeAud(reject_all=True),
+            generator_label="nebius:deepseek",
+            auditor_label="baseten:kimi",
+            target_count=1,
+            packs=["routine"],
+            concurrency=1,
+            seed=42,
+        )
+
+
