@@ -170,6 +170,12 @@ def build_hf_grpo_commands(
         "-e",
         "NCCL_NET=Socket",
         "-e",
+        "NCCL_P2P_LEVEL=NVL",
+        "-e",
+        "NCCL_SOCKET_IFNAME=^docker,veth",
+        "-e",
+        "NCCL_DEBUG=WARN",
+        "-e",
         "HF_HOME=/tmp/hf",
         "--secrets",
         "HF_TOKEN",
@@ -215,6 +221,8 @@ export PYTHONPATH="{code_root}:/workspace:${{PYTHONPATH:-}}"
 export VLLM_URL="http://${{HF_NETWORK_GROUP_PREFIX:-}}vllm:8000"
 export OPENCLINICIAN_CFG="{code_root}/{config_relpath}"
 export OPENCLINICIAN_MODEL="{model}"
+echo "[trainer] Starting shared local Ray head (32 CPUs, 2GB object store)..."
+ray start --head --num-cpus=32 --object-store-memory=2147483648 --include-dashboard=false
 echo "[trainer] Waiting for vLLM server at ${{VLLM_URL}}/health ..."
 READY=0
 for i in $(seq 1 300); do
@@ -260,6 +268,12 @@ torchrun --nproc_per_node=2 {code_root}/projects/clinician_agent/scripts/launch_
         "-e",
         "NCCL_NET=Socket",
         "-e",
+        "NCCL_P2P_LEVEL=NVL",
+        "-e",
+        "NCCL_SOCKET_IFNAME=^docker,veth",
+        "-e",
+        "NCCL_DEBUG=WARN",
+        "-e",
         "HF_HOME=/tmp/hf",
         "-e",
         "TMPDIR=/tmp",
@@ -297,6 +311,7 @@ def main() -> int:
     parser.add_argument("--timeout", default="3h")
     parser.add_argument("--hf-cli", default=shutil.which("hf") or "hf")
     parser.add_argument("--skip-sync", action="store_true")
+    parser.add_argument("--trainer-only", action="store_true", help="Attach a new trainer to an already-running vLLM server in the same network group.")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
@@ -336,14 +351,16 @@ def main() -> int:
     if args.dry_run:
         for sc in sync_cmds:
             print("SYNC CMD:", " ".join(sc))
-        print("VLLM CMD:", " ".join(vllm_cmd[:24]), "...")
+        if not args.trainer_only:
+            print("VLLM CMD:", " ".join(vllm_cmd[:24]), "...")
         print("TRAINER CMD:", " ".join(trainer_cmd[:24]), "...")
         return 0
 
     if not args.skip_sync:
         for sc in sync_cmds:
             subprocess.run(sc, check=True)
-    subprocess.run(vllm_cmd, check=True)
+    if not args.trainer_only:
+        subprocess.run(vllm_cmd, check=True)
     subprocess.run(trainer_cmd, check=True)
     return 0
 

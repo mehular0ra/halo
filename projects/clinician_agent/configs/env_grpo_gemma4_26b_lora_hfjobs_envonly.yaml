@@ -49,9 +49,10 @@ rewards:
   - source: environment
     weight: 1.0
 
-# --- Ray Workers ---
-rollout_actor_budget: 48
-max_concurrent_rollouts: 24
+# --- Ray Workers (shared local Ray head started by hf_jobs_grpo.py; 8 async actors/rank << 46 container CPUs) ---
+ray_address: "auto"
+rollout_actor_budget: 16
+max_concurrent_rollouts: 16
 
 # --- vLLM Server (patched dynamically by hf_jobs_grpo.py to http://${HF_NETWORK_GROUP_PREFIX}vllm:8000) ---
 rollout_server_configs:
