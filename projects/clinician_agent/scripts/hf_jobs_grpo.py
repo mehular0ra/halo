@@ -287,8 +287,17 @@ torchrun --nproc_per_node=2 {code_root}/projects/clinician_agent/scripts/launch_
 def main() -> int:
     parser = argparse.ArgumentParser(description="Launch 2-container Async Env-GRPO on HF Jobs Network Groups.")
     parser.add_argument("--mode", choices=["env-only", "whitecircle"], default="env-only")
+    parser.add_argument(
+        "--config",
+        default="",
+        help="Optional repo-relative Halo GRPO YAML path (defaults to mode preset if omitted).",
+    )
     parser.add_argument("--network-group", default="openclinician-grpo")
-    parser.add_argument("--model", default="google/gemma-4-26B-A4B-it")
+    parser.add_argument(
+        "--model",
+        default="",
+        help="Model ID to serve/train (defaults to model_name_or_path in the selected GRPO YAML).",
+    )
     parser.add_argument("--bucket", default="mehularora2399/openclinician-halo-runs")
     parser.add_argument("--code-prefix", default=DEFAULT_CODE_PREFIX)
     parser.add_argument("--output-subdir", default="env-grpo-gemma4-26b-rlzero-lora")
@@ -301,18 +310,40 @@ def main() -> int:
     args = parser.parse_args()
 
     cfg = (
-        "projects/clinician_agent/configs/env_grpo_gemma4_26b_lora_hfjobs_envonly.yaml"
-        if args.mode == "env-only"
-        else "projects/clinician_agent/configs/env_grpo_gemma4_26b_lora.yaml"
+        args.config.strip()
+        if args.config.strip()
+        else (
+            "projects/clinician_agent/configs/env_grpo_gemma4_26b_lora_hfjobs_envonly.yaml"
+            if args.mode == "env-only"
+            else "projects/clinician_agent/configs/env_grpo_gemma4_26b_lora.yaml"
+        )
     )
-    if args.mode == "whitecircle":
+    cfg_rel = Path(cfg)
+    if cfg_rel.is_absolute() or ".." in cfg_rel.parts or not cfg.startswith("projects/clinician_agent/"):
+        raise SystemExit(
+            f"Error: --config must be a repo-relative path under projects/clinician_agent/, got: {cfg!r}"
+        )
+    if not cfg_rel.is_file():
+        raise SystemExit(f"Error: GRPO config file not found: {cfg}")
+    cfg_text = cfg_rel.read_text(encoding="utf-8")
+
+    model_id = args.model.strip()
+    if not model_id:
+        m_model = re.search(r"(?m)^model_name_or_path:\s*(\S+)", cfg_text)
+        model_id = m_model.group(1).strip() if m_model else "google/gemma-4-26B-A4B-it"
+
+    use_whitecircle = (args.mode == "whitecircle") or bool(
+        re.search(r"(?m)^\s*-\s*source:\s*whitecircle\b", cfg_text)
+    )
+
+    if use_whitecircle:
         if not os.environ.get("WHITECIRCLE_API_KEY"):
-            raise SystemExit("Error: WHITECIRCLE_API_KEY must be set in environment for --mode whitecircle.")
+            raise SystemExit("Error: WHITECIRCLE_API_KEY must be set in environment for White Circle GRPO configs.")
         # Validate locally before spending GPU dollars!
         patch_grpo_yaml_text(
-            Path(cfg).read_text(encoding="utf-8"),
+            cfg_text,
             vllm_url="http://preflight-vllm:8000",
-            model_id=args.model,
+            model_id=model_id,
             require_whitecircle_configured=True,
         )
 
@@ -324,13 +355,13 @@ def main() -> int:
     vllm_cmd, trainer_cmd = build_hf_grpo_commands(
         hf_cli=args.hf_cli,
         network_group=args.network_group,
-        model=args.model,
+        model=model_id,
         config_relpath=cfg,
         bucket=args.bucket,
         output_subdir=args.output_subdir,
         hub_model_id=args.hub_model_id,
         timeout=args.timeout,
-        use_whitecircle=(args.mode == "whitecircle"),
+        use_whitecircle=use_whitecircle,
         code_prefix=args.code_prefix,
     )
     if args.dry_run:

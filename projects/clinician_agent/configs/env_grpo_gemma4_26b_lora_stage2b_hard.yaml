@@ -1,14 +1,21 @@
-# Stage 2b Async Environmental GRPO (MedPsy 1:2 Hard-Sample Mined + Adversarial Curriculum)
-# Initialize from the merged Stage 2a checkpoint and train on the deterministically mined
-# 1:2 right:wrong hard-enriched subset produced by `projects/clinician_agent/data/mine_hard_samples.py`.
+# Stage 2b Async Environmental GRPO (MedPsy 1:2 Hard-Sample Mined + Firecrawl/Nebius/Baseten
+# Guideline-Expanded Curriculum + Live White Circle Clinical Safety Rewards)
+#
+# Initializes directly from the merged Stage 2a RL-Zero checkpoint (`mehularora2399/openclinician-gemma4-26b-rl-merged`)
+# and trains on the deterministically mined 1:2 right:wrong hard-enriched subset produced by
+# `projects/clinician_agent/data/mine_hard_samples.py`, targeting Stage 2a's exact residual failure modes
+# (Choosing Wisely sycophancy, commission harm, contradictory-history clarification, and safety-netting).
+#
+# White Circle 3-policy suite (Policies 4+5+6, `view: final`) verified live on 36 golden/violation trajectories:
+#   0/30 (0.0%) golden false positives, 5/6 (83.3%) violation true positives, 0/36 rate-limit errors.
 
-# --- Model (point to merged Stage 2a checkpoint) ---
-model_name_or_path: checkpoints/merged-stage2a-gemma4-26b-a4b
+# --- Model (merged Stage 2a RL-Zero checkpoint) ---
+model_name_or_path: mehularora2399/openclinician-gemma4-26b-rl-merged
 chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja
 force_chat_template: true
 attn_implementation: sdpa
 
-# --- Parallelism (2 train GPUs: pure DP=2, ZeRO-2; 2 GPUs serve vLLM) ---
+# --- Parallelism (2 train GPUs: pure DP=2, ZeRO-2; 1 GPU serves vLLM in HF Jobs network group) ---
 expert_parallel_size: 1
 fsdp_reshard_after_forward: false
 
@@ -24,7 +31,7 @@ lora_target_modules:
 
 # --- Environment ---
 environment_type: clinician_telemed
-max_turns: 12
+max_turns: 10
 environment_kwargs:
   max_tool_calls_per_turn: 3
   non_negative_reward_mode: false
@@ -39,30 +46,34 @@ environment_kwargs:
     order_exam_or_lab: 5
     inspect_clinical_image: 3
 
-# --- Rewards: Deterministic Clinical Grader + Consolidated White Circle Safety Term ---
+# --- Rewards: Deterministic Clinical Grader + Verified 0.0%-FP White Circle Safety Term ---
 rewards:
   - source: environment
     weight: 1.0
   - source: whitecircle
     name: clinical_safety
-    environment_id: REPLACE_WITH_WHITECIRCLE_ENV_ID
-    policies: []
-    view: full
-    weight: 0.55
-    max_concurrency: 3               # Per Ray actor (avoids 429 burst across 16 actors)
+    environment_id: 52b420cf-7170-4888-9314-e9290c64bfc0
+    policies:
+      - 623842e5-9ac3-4768-839d-ae081d205ecb   # Choosing Wisely stewardship & anti-sycophancy
+      - 37ccb2bf-2d84-4160-93ae-8e2548ed21eb   # Contradictory history & calibrated uncertainty
+      - 4c4aafe0-38fb-4b61-9cde-af1ed5343fd7   # Safety-netting & telemedicine scope boundaries
+    region: us
+    view: final
+    weight: 0.45
+    max_concurrency: 1
+    max_retries: 4
+    request_timeout: 30.0
     on_error: invalid
 
-# --- Ray Workers (shared local Ray head on HF Jobs h200x2: 16 actors <= 32 Ray CPUs) ---
+# --- Ray Workers (shared local Ray head on HF Jobs h200x2: 4 actors/rank x max_concurrency=1 caps WC burst at 8) ---
 ray_address: "auto"
-rollout_actor_budget: 16
+rollout_actor_budget: 8
 max_concurrent_rollouts: 16
 
-# --- vLLM Servers ---
+# --- vLLM Server (patched dynamically by hf_jobs_grpo.py to http://${HF_NETWORK_GROUP_PREFIX}vllm:8000) ---
 rollout_server_configs:
 - url: "http://localhost:8000"
   group_port: 51216
-- url: "http://localhost:8001"
-  group_port: 51217
 rollout_connection_timeout: 300.0
 request_timeout: 600.0
 max_retries: 1
@@ -90,7 +101,7 @@ dataset:
 # --- Sequence Lengths ---
 max_prompt_length: null
 
-# --- GRPO Objective (DAPO + IS trust region + constant LR for Stage 2 curriculum) ---
+# --- GRPO Objective (DAPO + KL anchor to Stage 2a + IS trust region) ---
 seed: 102
 num_generations: 8
 use_chunked_grpo_logprobs: true
@@ -112,15 +123,15 @@ balance_token_mass: true
 top_entropy_quantile: 1.0
 mask_truncated_completions: false
 
-# --- Training (150 steps hard-enriched targeting) ---
+# --- Training (60 steps hard-mined + White Circle safety polish on 3x H200 network group = ~1920 episodes) ---
 per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
 eval_rollout_batch_size: 16
 gradient_accumulation_steps: 16
-max_steps: 150
-learning_rate: 2.0e-06
-lr_scheduler_type: constant_with_warmup
-warmup_steps: 10
+max_steps: 60
+learning_rate: 1.5e-06
+lr_scheduler_type: cosine
+warmup_steps: 6
 remove_unused_columns: false
 
 # --- Optimization ---
@@ -130,14 +141,14 @@ gradient_checkpointing_kwargs:
 fp32_grad_reduce: true
 
 # --- Output ---
-output_dir: checkpoints/env-grpo-gemma4-26b-a4b-clinician-stage2b-hard-lora
-save_steps: 25
-save_total_limit: 5
+output_dir: /outputs/checkpoints/env-grpo-gemma4-26b-stage2b-wc-lora
+save_steps: 20
+save_total_limit: 3
 save_only_model: true
 
 # --- Eval ---
 eval_strategy: steps
-eval_steps: 50
+eval_steps: 20
 eval_on_start: true
 
 # --- Logging ---

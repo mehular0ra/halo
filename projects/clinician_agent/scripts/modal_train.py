@@ -75,6 +75,17 @@ def _subprocess_env_with_workspace() -> dict[str, str]:
     return env
 
 
+def _resolve_volume_subpath(root: Path, relpath: str, *, flag_name: str) -> Path:
+    cleaned = relpath.strip().lstrip("/")
+    if not cleaned or ".." in Path(cleaned).parts:
+        raise ValueError(f"Invalid relative volume path for {flag_name}: {relpath!r}")
+    resolved = (root / cleaned).resolve()
+    root_resolved = root.resolve()
+    if resolved != root_resolved and root_resolved not in resolved.parents:
+        raise ValueError(f"Path escapes {root_resolved} for {flag_name}: {relpath!r}")
+    return resolved
+
+
 if modal is not None:
     app = modal.App("openclinician-gemma4-halo130")
 
@@ -464,3 +475,127 @@ if modal is not None:
             return out_json.read_text(encoding="utf-8") if out_json.exists() else ""
         finally:
             _stop_vllm_server(server)
+
+    @app.function(
+        image=halo_image,
+        cpu=4.0,
+        memory=8192,
+        volumes={"/mnt/halo": volume},
+        secrets=[modal.Secret.from_name("huggingface-secret")],
+        timeout=3600,
+    )
+    def push_volume_checkpoint_to_hub(
+        checkpoint_subdir: str,
+        hub_model_id: str,
+        private_hub: bool = True,
+    ) -> str:
+        """Upload an already-merged checkpoint directory from the Modal Volume to HF Hub (CPU-only)."""
+        from huggingface_hub import HfApi
+
+        if not hub_model_id.strip():
+            raise ValueError("--hub-model-id must be non-empty.")
+        ckpt_path = _resolve_volume_subpath(
+            Path("/mnt/halo/checkpoints"),
+            checkpoint_subdir,
+            flag_name="--checkpoint-subdir",
+        )
+        if not ckpt_path.is_dir():
+            raise FileNotFoundError(f"Checkpoint directory not found on Modal volume: {ckpt_path}")
+        if not (ckpt_path / "config.json").is_file():
+            raise FileNotFoundError(f"Checkpoint directory missing config.json: {ckpt_path}")
+        if not any(ckpt_path.glob("*.safetensors")):
+            raise FileNotFoundError(f"Checkpoint directory has no .safetensors shards: {ckpt_path}")
+
+        api = HfApi()
+        repo_url = api.create_repo(
+            repo_id=hub_model_id.strip(),
+            repo_type="model",
+            private=private_hub,
+            exist_ok=True,
+        )
+        api.upload_folder(
+            folder_path=str(ckpt_path),
+            repo_id=hub_model_id.strip(),
+            repo_type="model",
+        )
+        return str(repo_url)
+
+    @app.function(
+        image=eval_image,
+        gpu="H200",
+        volumes={"/mnt/halo": volume},
+        secrets=[modal.Secret.from_name("huggingface-secret")],
+        timeout=2 * 3600,
+    )
+    def run_hard_mining_rollouts(
+        model: str,
+        dataset_volume_relpath: str,
+        output_subdir: str = "hard-mining-stage2a",
+        seeds: str = "42",
+        temperature: float = 0.0,
+        concurrency: int = 64,
+        max_tokens: int = 4608,
+        thinking_token_budget: int = 3072,
+    ) -> str:
+        """Run Stage-2a interactive inference over a training encounter pool to generate traces for MedPsy 1:2 hard mining."""
+        os.chdir("/workspace")
+        for subdir in ("hf", "hf/datasets", "tmp", "checkpoints", "artifacts", "datasets"):
+            (Path("/mnt/halo") / subdir).mkdir(parents=True, exist_ok=True)
+        dataset_path = _resolve_volume_subpath(
+            Path("/mnt/halo"),
+            dataset_volume_relpath,
+            flag_name="--dataset-volume-relpath",
+        )
+        if not dataset_path.is_file():
+            raise FileNotFoundError(f"Training pool JSONL not found on Modal volume: {dataset_path}")
+
+        out_dir = _resolve_volume_subpath(
+            Path("/mnt/halo/artifacts"),
+            output_subdir,
+            flag_name="--output-subdir",
+        )
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_json = out_dir / "mining_summary.json"
+        traces_jsonl = out_dir / "mining_traces.jsonl"
+
+        server = _start_gemma4_vllm_server(model)
+        try:
+            _wait_vllm_ready(server, timeout_s=600)
+            rc = subprocess.run(
+                [
+                    "python3",
+                    "-m",
+                    "projects.clinician_agent.eval.eval_openclinician",
+                    "--backend",
+                    "openai",
+                    "--base-url",
+                    "http://127.0.0.1:8000/v1",
+                    "--model",
+                    model,
+                    "--dataset-jsonl",
+                    str(dataset_path),
+                    "--seeds",
+                    seeds,
+                    "--temperature",
+                    str(temperature),
+                    "--max-tokens",
+                    str(max_tokens),
+                    "--thinking-token-budget",
+                    str(thinking_token_budget),
+                    "--concurrency",
+                    str(concurrency),
+                    "--output-json",
+                    str(out_json),
+                    "--traces-jsonl",
+                    str(traces_jsonl),
+                ],
+                env=_subprocess_env_with_workspace(),
+                check=False,
+            ).returncode
+            volume.commit()
+            if rc != 0:
+                raise RuntimeError(f"Hard-mining rollout run failed with exit code {rc}")
+            return out_json.read_text(encoding="utf-8") if out_json.exists() else ""
+        finally:
+            _stop_vllm_server(server)
+

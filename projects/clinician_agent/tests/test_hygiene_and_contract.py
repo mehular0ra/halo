@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -125,15 +126,18 @@ def test_training_configs_respect_halo_130_invariants_and_no_test_size_resplit()
         assert "rollout_max_answer_tokens: 1536" in txt
         assert "no_tool_use_penalty: 0.0" in txt
         assert 'ray_address: "auto"' in txt
-        assert "rollout_actor_budget: 16" in txt
+        m_budget = re.search(r"(?m)^rollout_actor_budget:\s*(\d+)\b", txt)
+        assert m_budget is not None and int(m_budget.group(1)) in (8, 16)
         assert "save_only_model: true" in txt
         assert "reasoning_floor:" not in txt
         assert "routing_replay:" not in txt
 
-    # WARN-2: Stage 2a & 2b White Circle concurrency capped at 3 per Ray actor.
+    # WARN-2: Stage 2a & 2b White Circle concurrency capped at <= 3 per Ray actor.
     for name in ("env_grpo_gemma4_26b_lora.yaml", "env_grpo_gemma4_26b_lora_stage2b_hard.yaml"):
         txt = (cfg_dir / name).read_text(encoding="utf-8")
-        assert "max_concurrency: 3" in txt
+        m_conc = re.search(r"(?m)^\s*max_concurrency:\s*(\d+)\b", txt)
+        assert m_conc is not None, f"Missing max_concurrency in {name}"
+        assert 1 <= int(m_conc.group(1)) <= 3, f"Expected 1 <= max_concurrency <= 3 in {name}, got {m_conc.group(1)}"
 
     # WARN-1: MaxRL ablation is strictly environment-only (no additive White Circle floor).
     maxrl_txt = (cfg_dir / "env_grpo_gemma4_26b_lora_maxrl_ablation.yaml").read_text(encoding="utf-8")
@@ -423,5 +427,134 @@ def test_healthbench_pro_capped_thinking_and_nonempty_telemetry() -> None:
     assert out["overall_rubric_score"] == 1.0
     assert out["model_nonempty_rate"] == 1.0
     assert out["judge_parse_rate"] == 1.0
+
+
+def test_stage2b_whitecircle_config_parses_against_halo_reward_terms() -> None:
+    from projects.clinician_agent.scripts.hf_jobs_grpo import patch_grpo_yaml_text
+
+    cfg_path = REPO_ROOT / "projects" / "clinician_agent" / "configs" / "env_grpo_gemma4_26b_lora_stage2b_hard.yaml"
+    raw_text = cfg_path.read_text(encoding="utf-8")
+    patched = patch_grpo_yaml_text(
+        raw_text,
+        vllm_url="http://openclinician-grpo-stage2b-vllm:8000",
+        model_id="mehularora2399/openclinician-gemma4-26b-rl-merged",
+        require_whitecircle_configured=True,
+    )
+
+    # Extract exact admitted dataclass fields from Halo 1.3.0 halo/rewards/terms.py via AST (torch-free).
+    terms_tree = ast.parse((REPO_ROOT / "halo" / "rewards" / "terms.py").read_text(encoding="utf-8"))
+    admitted_wc_fields: set[str] = {"source"}
+    for node in terms_tree.body:
+        if isinstance(node, ast.ClassDef) and node.name in ("RewardTerm", "ScoredTerm", "WhiteCircleTerm"):
+            for item in node.body:
+                if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                    admitted_wc_fields.add(item.target.id)
+
+    # Parse `rewards:` block directly without requiring third-party PyYAML in minimal CPU test envs.
+    def _coerce_scalar(raw: str) -> object:
+        val = raw.split("#", 1)[0].strip().strip('"').strip("'")
+        if re.fullmatch(r"-?\d+", val):
+            return int(val)
+        if re.fullmatch(r"-?\d+\.\d+", val):
+            return float(val)
+        return val
+
+    rewards: list[dict[str, object]] = []
+    in_rewards = False
+    current_list_key: str | None = None
+    for line in patched.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if line.startswith("rewards:"):
+            in_rewards = True
+            continue
+        if in_rewards:
+            if not line.startswith(" "):
+                break
+            indent = len(line) - len(line.lstrip(" "))
+            if indent == 2 and stripped.startswith("- "):
+                current_list_key = None
+                k, v = stripped[2:].split(":", 1)
+                rewards.append({k.strip(): _coerce_scalar(v)})
+            elif indent == 6 and stripped.startswith("- ") and current_list_key and rewards:
+                lst = rewards[-1][current_list_key]
+                assert isinstance(lst, list)
+                lst.append(_coerce_scalar(stripped[2:]))
+            elif indent == 4 and ":" in stripped and rewards:
+                k, v = stripped.split(":", 1)
+                k = k.strip()
+                if not v.split("#", 1)[0].strip():
+                    rewards[-1][k] = []
+                    current_list_key = k
+                else:
+                    current_list_key = None
+                    rewards[-1][k] = _coerce_scalar(v)
+
+    wc_entries = [r for r in rewards if r.get("source") == "whitecircle"]
+    assert len(wc_entries) == 1
+    wc = wc_entries[0]
+    unknown_keys = set(wc.keys()) - admitted_wc_fields
+    assert not unknown_keys, f"Unknown WhiteCircleTerm keys vs Halo 1.3.0: {unknown_keys}"
+    assert wc["environment_id"] == "52b420cf-7170-4888-9314-e9290c64bfc0"
+    assert isinstance(wc["policies"], list) and len(wc["policies"]) == 3
+    assert wc["view"] in ("final", "full") and wc["view"] == "final"
+    assert wc["on_error"] in ("invalid", "neutral") and wc["on_error"] == "invalid"
+    assert wc["region"] in ("us", "eu") and wc["region"] == "us"
+    assert wc["max_concurrency"] == 1
+    assert wc["weight"] == pytest.approx(0.45)
+
+
+def test_modal_resolve_volume_subpath_blocks_traversal(tmp_path: Path) -> None:
+    from projects.clinician_agent.scripts.modal_train import _resolve_volume_subpath
+
+    ok = _resolve_volume_subpath(tmp_path, "merged-rl-stage2a-ckpt80-v22", flag_name="--checkpoint-subdir")
+    assert ok == (tmp_path / "merged-rl-stage2a-ckpt80-v22").resolve()
+
+    for bad in ("", "   ", "../etc/passwd", "a/../../outside"):
+        with pytest.raises(ValueError):
+            _resolve_volume_subpath(tmp_path, bad, flag_name="--checkpoint-subdir")
+
+
+def test_hf_jobs_grpo_cli_config_override_and_whitecircle_autodetect(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from projects.clinician_agent.scripts import hf_jobs_grpo
+
+    monkeypatch.chdir(REPO_ROOT)
+    # Rejects path outside projects/clinician_agent/
+    monkeypatch.setattr("sys.argv", ["hf_jobs_grpo.py", "--config", "/etc/passwd", "--dry-run"])
+    with pytest.raises(SystemExit):
+        hf_jobs_grpo.main()
+
+    # Auto-enforces WHITECIRCLE_API_KEY when --config declares source: whitecircle even if --mode omitted
+    monkeypatch.delenv("WHITECIRCLE_API_KEY", raising=False)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "hf_jobs_grpo.py",
+            "--config",
+            "projects/clinician_agent/configs/env_grpo_gemma4_26b_lora_stage2b_hard.yaml",
+            "--dry-run",
+        ],
+    )
+    with pytest.raises(SystemExit):
+        hf_jobs_grpo.main()
+
+    monkeypatch.setenv("WHITECIRCLE_API_KEY", "test_key_placeholder")
+    assert hf_jobs_grpo.main() == 0
+    captured = capsys.readouterr().out
+    assert "TRAINER CMD:" in captured
+    # Verify --model defaults to YAML's model_name_or_path rather than silently overwriting with base Gemma 4.
+    vllm_cmd, _ = hf_jobs_grpo.build_hf_grpo_commands(
+        hf_cli="hf",
+        network_group="ng",
+        model="mehularora2399/openclinician-gemma4-26b-rl-merged",
+        config_relpath="projects/clinician_agent/configs/env_grpo_gemma4_26b_lora_stage2b_hard.yaml",
+        bucket="b/r",
+        output_subdir="out",
+        use_whitecircle=True,
+    )
+    assert "mehularora2399/openclinician-gemma4-26b-rl-merged" in vllm_cmd
+
+
 
 
