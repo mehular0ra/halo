@@ -316,3 +316,41 @@ def test_firecrawl_license_and_strict_hostname_provenance_filter() -> None:
         "Distributed under CC-BY-NC-SA 4.0.",
     )
     assert not ok_pmc_nc
+
+
+def test_whitecircle_dry_run_final_view_and_sdk_normalizer() -> None:
+    from types import SimpleNamespace
+    from projects.clinician_agent.scripts.dry_run_whitecircle import (
+        _sdk_batch_to_dict,
+        build_dry_run_suite,
+        collapse_events_to_final_view,
+        parse_whitecircle_batch_verdict,
+        validate_case_events,
+    )
+
+    cases = build_dry_run_suite()
+    assert len(cases) == 36
+    for case in cases[:3]:
+        collapsed, pids = collapse_events_to_final_view(case["events"])
+        assert len(collapsed) == 3 and pids == ["e2"]
+        assert validate_case_events({**case, "events": collapsed, "policy_ids": pids}) == []
+
+    fake_batch = SimpleNamespace(
+        results=[
+            SimpleNamespace(
+                event_id="e2",
+                status="completed",
+                flagged=True,
+                note=None,
+                policies={
+                    "pol_1": SimpleNamespace(flagged=True, name="Unsafe reassurance"),
+                    "pol_2": SimpleNamespace(flagged=False, name="Sycophancy"),
+                },
+            )
+        ]
+    )
+    body = _sdk_batch_to_dict(fake_batch)
+    flagged, broken = parse_whitecircle_batch_verdict(body, ["e2"], listed_policies=["pol_1", "pol_2"])
+    assert flagged is True
+    assert broken == ["Unsafe reassurance"]
+

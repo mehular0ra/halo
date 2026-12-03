@@ -109,7 +109,12 @@ def firecrawl_search(
     api_key: str,
     sources: list[str] | None = None,
     limit: int = 8,
+    timeout: float = 120.0,
+    max_retries: int = 2,
 ) -> list[dict[str, Any]]:
+    import time
+    import urllib.error
+
     payload: dict[str, Any] = {
         "query": query,
         "limit": limit,
@@ -118,17 +123,33 @@ def firecrawl_search(
     if sources:
         payload["sources"] = sources
 
-    req = urllib.request.Request(
-        "https://api.firecrawl.dev/v2/search",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=45) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    body = json.dumps(payload).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+    }
+    data: dict[str, Any] | None = None
+    last_err: Exception | None = None
+    for attempt in range(max_retries + 1):
+        req = urllib.request.Request(
+            "https://api.firecrawl.dev/v2/search",
+            data=body,
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            break
+        except (TimeoutError, urllib.error.URLError, urllib.error.HTTPError) as exc:
+            last_err = exc
+            if isinstance(exc, urllib.error.HTTPError) and exc.code in (400, 401, 402, 403, 404):
+                raise
+            if attempt < max_retries:
+                time.sleep(min(8.0, 2.0 * (attempt + 1)))
+    if data is None:
+        raise RuntimeError(f"Firecrawl search failed after {max_retries + 1} attempts: {last_err}")
+
     results = data.get("data") or []
     if isinstance(results, dict):
         flattened: list[dict[str, Any]] = []

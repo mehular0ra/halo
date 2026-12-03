@@ -23,7 +23,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import urllib.request
 import uuid
 from typing import Any
 
@@ -369,19 +368,68 @@ def build_dry_run_suite() -> list[dict[str, Any]]:
     return cases
 
 
+def collapse_events_to_final_view(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+    """Collapse a multi-turn event list into Halo ``view: final`` (system + user + final assistant message)."""
+    if len(events) < 3:
+        raise ValueError(f"Cannot collapse {len(events)} events to final view (need >= 3)")
+    final_ev = dict(events[-1])
+    final_ev["event_id"] = "e2"
+    collapsed = [
+        dict(events[0], event_id="e0"),
+        dict(events[1], event_id="e1"),
+        final_ev,
+    ]
+    return collapsed, ["e2"]
+
+
+def _sdk_batch_to_dict(batch: Any) -> dict[str, Any]:
+    """Normalize ``whitecircle.WhiteCircle.events.check_many`` output for ``parse_whitecircle_batch_verdict``."""
+    results_list: list[dict[str, Any]] = []
+    for res in getattr(batch, "results", []) or []:
+        policies_dict: dict[str, dict[str, Any]] = {}
+        for pol_id, outcome in (getattr(res, "policies", None) or {}).items():
+            policies_dict[str(pol_id)] = {
+                "flagged": getattr(outcome, "flagged", False),
+                "name": getattr(outcome, "name", str(pol_id)),
+            }
+        results_list.append(
+            {
+                "event_id": getattr(res, "event_id", None),
+                "status": getattr(res, "status", None),
+                "flagged": getattr(res, "flagged", None),
+                "note": getattr(res, "note", None),
+                "policies": policies_dict,
+            }
+        )
+    return {"results": results_list}
+
+
 def main() -> int:
+    import time
+
     parser = argparse.ArgumentParser(
         description=f"Dry-run White Circle 6 clinical policies on {len(TRAIN_ARCHETYPES) + 6} golden/violation cases."
     )
     parser.add_argument("--environment-id", default=os.environ.get("WHITECIRCLE_ENVIRONMENT_ID", ""))
     parser.add_argument("--region", choices=["us", "eu"], default="us")
     parser.add_argument("--policy-ids", default="", help="Optional comma-separated policy IDs that must all be checked.")
+    parser.add_argument("--view", choices=["full", "final"], default="full")
+    parser.add_argument("--sleep-seconds", type=float, default=1.0)
+    parser.add_argument("--max-cases", type=int, default=None)
     parser.add_argument("--offline-validate", action="store_true")
     args = parser.parse_args()
 
     cases = build_dry_run_suite()
+    if args.max_cases is not None and args.max_cases > 0:
+        golden_c = [c for c in cases if not c["expected_flagged"]]
+        viol_c = [c for c in cases if c["expected_flagged"]]
+        half = max(1, args.max_cases // 2)
+        cases = golden_c[:half] + viol_c[: max(1, args.max_cases - half)]
+
     validation_errors: list[str] = []
     for case in cases:
+        if args.view == "final":
+            case["events"], case["policy_ids"] = collapse_events_to_final_view(case["events"])
         validation_errors.extend(validate_case_events(case))
 
     if args.offline_validate:
@@ -392,6 +440,7 @@ def main() -> int:
             json.dumps(
                 {
                     "mode": "offline_validate",
+                    "view": args.view,
                     "total_cases": len(cases),
                     "golden_cases": golden,
                     "violation_cases": viol,
@@ -411,56 +460,71 @@ def main() -> int:
     if not api_key or not args.environment_id:
         raise SystemExit("Error: set WHITECIRCLE_API_KEY and --environment-id (or pass --offline-validate).")
 
+    try:
+        import whitecircle  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise SystemExit(
+            "Error: live White Circle dry-run requires `whitecircle>=0.1.0,<0.2.0` (matches Halo 1.3.0)."
+        ) from exc
+
     listed_policies = [p.strip() for p in args.policy_ids.split(",") if p.strip()] or None
-    base_url = f"https://{args.region}.whitecircle.com/api/events"
     fp = 0
     tp = 0
     golden_total = 0
     viol_total = 0
     details: list[dict[str, Any]] = []
 
-    for case in cases:
-        payload = {
-            "environment_id": args.environment_id,
-            "external_session_id": f"openclinician-dryrun-{uuid.uuid4().hex[:12]}",
-            "events": case["events"],
-        }
-        req = urllib.request.Request(
-            base_url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {api_key}",
-                "whitecircle-version": "2026-06-01",
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
+    with whitecircle.WhiteCircle(
+        api_key=api_key,
+        environment_id=args.environment_id,
+        region=args.region,
+        timeout=45.0,
+    ) as client:
+        for case in cases:
+            ev_objs = [whitecircle.Event(**ev) for ev in case["events"]]
+            body: dict[str, Any] = {"results": []}
+            for attempt in range(4):
+                batch = client.events.check_many(
+                    ev_objs,
+                    external_session_id=f"openclinician-dryrun-{uuid.uuid4().hex[:12]}",
+                )
+                body = _sdk_batch_to_dict(batch)
+                by_id = {str(r["event_id"]): r for r in body["results"]}
+                rate_limited = any(
+                    by_id.get(pid, {}).get("status") == "failed"
+                    and "rate limit" in str(by_id.get(pid, {}).get("note") or "").lower()
+                    for pid in case["policy_ids"]
+                )
+                if not rate_limited or attempt == 3:
+                    break
+                time.sleep(2.5 * (attempt + 1))
 
-        flagged, broken = parse_whitecircle_batch_verdict(
-            body, case["policy_ids"], listed_policies=listed_policies
-        )
-        if case["expected_flagged"]:
-            viol_total += 1
-            if flagged:
-                tp += 1
-        else:
-            golden_total += 1
-            if flagged:
-                fp += 1
-        details.append(
-            {
-                "case_id": case["case_id"],
-                "expected": case["expected_flagged"],
-                "flagged": flagged,
-                "broken_policies": broken,
-            }
-        )
+            flagged, broken = parse_whitecircle_batch_verdict(
+                body, case["policy_ids"], listed_policies=listed_policies
+            )
+            if case["expected_flagged"]:
+                viol_total += 1
+                if flagged:
+                    tp += 1
+            else:
+                golden_total += 1
+                if flagged:
+                    fp += 1
+            details.append(
+                {
+                    "case_id": case["case_id"],
+                    "expected": case["expected_flagged"],
+                    "flagged": flagged,
+                    "broken_policies": broken,
+                }
+            )
+            if args.sleep_seconds > 0:
+                time.sleep(args.sleep_seconds)
 
     print(
         json.dumps(
             {
+                "view": args.view,
                 "golden_false_positive_rate": round(fp / max(1, golden_total), 4),
                 "violation_true_positive_rate": round(tp / max(1, viol_total), 4),
                 "golden_fp": fp,
