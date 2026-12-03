@@ -67,7 +67,13 @@ def main() -> int:
     parser.add_argument("--eval-count", type=int, default=len(EVAL_ARCHETYPES))
     parser.add_argument("--seeds", default="42")
     parser.add_argument("--temperature", type=float, default=0.0)
-    parser.add_argument("--max-tokens", type=int, default=4096)
+    parser.add_argument("--max-tokens", type=int, default=4608)
+    parser.add_argument(
+        "--thinking-token-budget",
+        type=int,
+        default=3072,
+        help="Per-turn reasoning cap (vLLM thinking_token_budget / HF LogitsProcessor; <=0 disables).",
+    )
     parser.add_argument("--concurrency", type=int, default=12)
     parser.add_argument("--nota-limit", type=int, default=None)
     parser.add_argument("--gsm8k-limit", type=int, default=None)
@@ -85,6 +91,7 @@ def main() -> int:
             file=sys.stderr,
         )
 
+    thinking_budget = args.thinking_token_budget if args.thinking_token_budget > 0 else None
     args.output_dir.mkdir(parents=True, exist_ok=True)
     client: ChatClientProtocol
     if args.backend == "hf":
@@ -92,10 +99,15 @@ def main() -> int:
             args.model,
             adapter=args.adapter,
             chat_template_path=args.chat_template,
+            thinking_token_budget=thinking_budget,
         )
         effective_concurrency = 1
     else:
-        client = OpenAICompatibleClient(args.base_url, args.model)
+        client = OpenAICompatibleClient(
+            args.base_url,
+            args.model,
+            thinking_token_budget=thinking_budget,
+        )
         effective_concurrency = args.concurrency
 
     summary: dict[str, Any] = {
@@ -105,6 +117,8 @@ def main() -> int:
         "suite": args.suite,
         "seeds": seeds,
         "temperature": args.temperature,
+        "max_tokens": args.max_tokens,
+        "thinking_token_budget": thinking_budget,
         "git_sha": _git_head_sha(),
         "timestamp_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
         "results": {},

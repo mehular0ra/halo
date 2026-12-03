@@ -184,13 +184,25 @@ def parse_gemma4_args(arg_body: str) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
-def parse_gemma4_generation(raw_text: str, *, call_id_prefix: str = "hf_call") -> tuple[str, list[dict[str, Any]]]:
+def parse_gemma4_generation(
+    raw_text: str,
+    *,
+    call_id_prefix: str = "hf_call",
+    thought_open_in_prompt: bool = False,
+) -> tuple[str, list[dict[str, Any]]]:
     """Strip Gemma 4 thought channels and extract native ``<|tool_call>`` calls into OpenAI format."""
     if not raw_text:
         return "", []
 
+    # When the chat template already opened `<|channel>thought\n` in the prompt (Turn 2+ after tool_response),
+    # prepend the opening tag so closed and unclosed thought blocks are stripped identically to Turn 1.
+    text = (
+        f"<|channel>thought\n{raw_text}"
+        if thought_open_in_prompt and not raw_text.lstrip().startswith("<|channel>thought")
+        else raw_text
+    )
     # Remove closed thinking blocks first; if an unclosed thought channel remains (length cutoff), drop it.
-    without_thought = _GEMMA4_THOUGHT_RE.sub("", raw_text)
+    without_thought = _GEMMA4_THOUGHT_RE.sub("", text)
     without_thought = _GEMMA4_UNCLOSED_THOUGHT_RE.sub("", without_thought)
 
     tool_calls: list[dict[str, Any]] = []
@@ -250,6 +262,65 @@ def resolve_gemma4_eos_token_ids(tokenizer: Any, model: Any = None) -> list[int]
     return eos_ids
 
 
+def resolve_gemma4_reasoning_end_token_id(tokenizer: Any, marker: str = "<channel|>") -> int | None:
+    """Resolve Gemma 4's reasoning-end token ID (``<channel|>``) if present as a single known token."""
+    unk_id = getattr(tokenizer, "unk_token_id", None)
+    convert_fn = getattr(tokenizer, "convert_tokens_to_ids", None)
+    if callable(convert_fn):
+        tid = convert_fn(marker)
+        if isinstance(tid, int) and tid >= 0 and tid != unk_id:
+            return tid
+    return None
+
+
+def effective_thinking_token_budget(thinking_token_budget: int | None, max_tokens: int) -> int | None:
+    """Clamp a thinking-token budget so at least 512 answer tokens remain inside ``max_tokens``."""
+    if thinking_token_budget is None or int(thinking_token_budget) <= 0:
+        return None
+    if int(max_tokens) <= 256:
+        return None
+    return min(int(thinking_token_budget), max(128, int(max_tokens) - 512))
+
+
+class ThinkingBudgetLogitsProcessor:
+    """Force Gemma 4's ``<channel|>`` close token once thinking hits ``max_thinking_tokens``.
+
+    Provides local ``transformers.generate()`` parity with vLLM Model Runner V2's
+    ``thinking_token_budget`` request field so hard reasoning items cannot exhaust ``max_tokens``
+    inside an unclosed ``<|channel>thought`` block and return empty visible content.
+    """
+
+    def __init__(
+        self,
+        prompt_len: int,
+        max_thinking_tokens: int,
+        reasoning_end_token_id: int,
+        *,
+        thought_open_in_prompt: bool = True,
+        reasoning_start_token_id: int | None = None,
+    ) -> None:
+        self.prompt_len = int(prompt_len)
+        self.max_thinking_tokens = int(max_thinking_tokens)
+        self.reasoning_end_token_id = int(reasoning_end_token_id)
+        self.thought_open_in_prompt = bool(thought_open_in_prompt)
+        self.reasoning_start_token_id = reasoning_start_token_id
+
+    def __call__(self, input_ids: Any, scores: Any) -> Any:
+        batch_size = int(scores.shape[0])
+        for b in range(batch_size):
+            gen = input_ids[b, self.prompt_len :]
+            if int(gen.shape[0]) < self.max_thinking_tokens:
+                continue
+            if not self.thought_open_in_prompt:
+                if self.reasoning_start_token_id is None or not bool((gen == self.reasoning_start_token_id).any()):
+                    continue
+            if bool((gen == self.reasoning_end_token_id).any()):
+                continue
+            scores[b, :] = float("-inf")
+            scores[b, self.reasoning_end_token_id] = 0.0
+        return scores
+
+
 class OpenAICompatibleClient:
     """Minimal stdlib HTTP client for OpenAI-compatible ``/v1/chat/completions`` endpoints."""
 
@@ -261,6 +332,7 @@ class OpenAICompatibleClient:
         api_key: str | None = None,
         timeout: float = 180.0,
         max_retries: int = 3,
+        thinking_token_budget: int | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         if not self.base_url.endswith("/v1"):
@@ -269,17 +341,18 @@ class OpenAICompatibleClient:
         self.api_key = api_key if api_key is not None else os.environ.get("OPENAI_API_KEY", "EMPTY")
         self.timeout = timeout
         self.max_retries = max_retries
+        self.thinking_token_budget = thinking_token_budget
 
-    def chat(
+    def build_chat_payload(
         self,
         messages: list[dict[str, Any]],
         *,
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.0,
-        max_tokens: int = 4096,
+        max_tokens: int = 4608,
         seed: int | None = None,
         extra_body: dict[str, Any] | None = None,
-    ) -> ChatMessageResponse:
+    ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
@@ -291,8 +364,31 @@ class OpenAICompatibleClient:
             payload["tool_choice"] = "auto"
         if seed is not None:
             payload["seed"] = int(seed)
+        eff_budget = effective_thinking_token_budget(self.thinking_token_budget, max_tokens)
+        if eff_budget is not None:
+            payload["thinking_token_budget"] = eff_budget
         if extra_body:
             payload.update(extra_body)
+        return payload
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float = 0.0,
+        max_tokens: int = 4608,
+        seed: int | None = None,
+        extra_body: dict[str, Any] | None = None,
+    ) -> ChatMessageResponse:
+        payload = self.build_chat_payload(
+            messages,
+            tools=tools,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            seed=seed,
+            extra_body=extra_body,
+        )
 
         body = json.dumps(payload).encode("utf-8")
         headers = {
@@ -342,15 +438,18 @@ class HuggingFaceLocalClient:
         chat_template_path: Path | None = None,
         device_map: str = "auto",
         attn_implementation: str = "sdpa",
+        thinking_token_budget: int | None = None,
     ) -> None:
         import torch
-        from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
+        from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, LogitsProcessorList
 
         self._torch = torch
+        self._LogitsProcessorList = LogitsProcessorList
         self._lock = threading.Lock()
         self._call_counter = 0
         self.model_name = model
         self.adapter = adapter
+        self.thinking_token_budget = thinking_token_budget
 
         # Apply Halo 1.3.0 wide-head SDPA patch (Gemma 4 global_head_dim=512) when running inside Halo.
         try:
@@ -405,6 +504,8 @@ class HuggingFaceLocalClient:
 
         eos_ids = resolve_gemma4_eos_token_ids(self.tokenizer, self.model)
         self._eos_token_id: list[int] | None = eos_ids if eos_ids else None
+        self._reasoning_end_token_id = resolve_gemma4_reasoning_end_token_id(self.tokenizer, "<channel|>")
+        self._reasoning_start_token_id = resolve_gemma4_reasoning_end_token_id(self.tokenizer, "<|channel>")
 
     def chat(
         self,
@@ -412,11 +513,13 @@ class HuggingFaceLocalClient:
         *,
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.0,
-        max_tokens: int = 4096,
+        max_tokens: int = 4608,
         seed: int | None = None,
         extra_body: dict[str, Any] | None = None,
     ) -> ChatMessageResponse:
-        del extra_body
+        req_budget = self.thinking_token_budget
+        if isinstance(extra_body, dict) and "thinking_token_budget" in extra_body:
+            req_budget = extra_body["thinking_token_budget"]
         prepared = prepare_messages_for_gemma4_template(messages)
         prompt_text = self.tokenizer.apply_chat_template(
             prepared,
@@ -424,6 +527,7 @@ class HuggingFaceLocalClient:
             tokenize=False,
             add_generation_prompt=True,
         )
+        thought_open_in_prompt = prompt_text.rfind("<|channel>thought") > prompt_text.rfind("<channel|>")
         with self._lock:
             self._call_counter += 1
             call_prefix = f"hf_call_{self._call_counter}"
@@ -446,6 +550,19 @@ class HuggingFaceLocalClient:
                 gen_kwargs["eos_token_id"] = self._eos_token_id
             if gen_kwargs["do_sample"]:
                 gen_kwargs["temperature"] = float(temperature)
+            eff_budget = effective_thinking_token_budget(req_budget, max_tokens)
+            if eff_budget is not None and self._reasoning_end_token_id is not None:
+                gen_kwargs["logits_processor"] = self._LogitsProcessorList(
+                    [
+                        ThinkingBudgetLogitsProcessor(
+                            prompt_len=prompt_len,
+                            max_thinking_tokens=eff_budget,
+                            reasoning_end_token_id=self._reasoning_end_token_id,
+                            thought_open_in_prompt=thought_open_in_prompt,
+                            reasoning_start_token_id=self._reasoning_start_token_id,
+                        )
+                    ]
+                )
 
             with self._torch.inference_mode():
                 output_ids = self.model.generate(**inputs, **gen_kwargs)
@@ -454,7 +571,11 @@ class HuggingFaceLocalClient:
             comp_tokens = int(new_ids.shape[0])
             raw_text = self.tokenizer.decode(new_ids, skip_special_tokens=False)
 
-        content, tool_calls = parse_gemma4_generation(raw_text, call_id_prefix=call_prefix)
+        content, tool_calls = parse_gemma4_generation(
+            raw_text,
+            call_id_prefix=call_prefix,
+            thought_open_in_prompt=thought_open_in_prompt,
+        )
         hit_eos = bool(
             self._eos_token_id is not None
             and comp_tokens > 0

@@ -120,6 +120,9 @@ def test_training_configs_respect_halo_130_invariants_and_no_test_size_resplit()
         assert "rollout_max_thinking_tokens: 3072" in txt
         assert "rollout_max_answer_tokens: 1536" in txt
         assert "no_tool_use_penalty: 0.0" in txt
+        assert 'ray_address: "auto"' in txt
+        assert "rollout_actor_budget: 16" in txt
+        assert "save_only_model: true" in txt
         assert "reasoning_floor:" not in txt
         assert "routing_replay:" not in txt
 

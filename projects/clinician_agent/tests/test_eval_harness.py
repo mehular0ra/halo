@@ -8,10 +8,14 @@ from typing import Any
 from projects.clinician_agent.data.encounter_generator import generate_encounters
 from projects.clinician_agent.eval.client import (
     ChatMessageResponse,
+    OpenAICompatibleClient,
+    ThinkingBudgetLogitsProcessor,
+    effective_thinking_token_budget,
     parse_gemma4_args,
     parse_gemma4_generation,
     prepare_messages_for_gemma4_template,
     resolve_gemma4_eos_token_ids,
+    resolve_gemma4_reasoning_end_token_id,
 )
 from projects.clinician_agent.eval.eval_care_bench import evaluate_care_bench, parse_care_action
 from projects.clinician_agent.eval.eval_external_mcq import evaluate_mcq_benchmark, parse_mcq_choice
@@ -102,6 +106,21 @@ def test_gemma4_local_hf_template_prep_eos_and_tool_parser() -> None:
     # Unclosed thought channel (length cutoff) must yield empty visible content, NOT leaked thoughts!
     cut_vis, cut_calls = parse_gemma4_generation("<|channel>thought\nStill reasoning about differential...")
     assert cut_vis == "" and cut_calls == []
+
+    # BLOCK-R5-1: Turn 2+ after tool_response already opens `<|channel>thought\n` in the prompt!
+    t2_closed = (
+        'Thinking about {"fake": 1} and <|tool_call>call:ask_patient{question:<|"|>decoy<|"|>}<tool_call|> '
+        'before closing.<channel|>{"primary_diagnosis":"Pulmonary embolism"}<turn|>'
+    )
+    t2_vis, t2_calls = parse_gemma4_generation(t2_closed, call_id_prefix="t2", thought_open_in_prompt=True)
+    assert t2_vis == '{"primary_diagnosis":"Pulmonary embolism"}'
+    assert t2_calls == []
+    t2_unclosed_vis, t2_unclosed_calls = parse_gemma4_generation(
+        "Still deliberating after tool output without closing channel...",
+        call_id_prefix="t2",
+        thought_open_in_prompt=True,
+    )
+    assert t2_unclosed_vis == "" and t2_unclosed_calls == []
     assert parse_gemma4_args('flag:true,count:3,tags:[<|"|>a<|"|>,<|"|>b<|"|>]') == {
         "flag": True,
         "count": 3,
@@ -332,3 +351,105 @@ def test_eval_external_mcq_care_bench_healthbench_pro_and_general_regression() -
     assert gen_res["gsm8k_accuracy"] == 1.0
     assert gen_res["instruction_following_pass_rate"] == 1.0
     assert gen_res["general_regression_composite"] == 1.0
+
+
+def test_thinking_token_budget_openai_and_hf_logits_processor() -> None:
+    assert effective_thinking_token_budget(3072, 4608) == 3072
+    assert effective_thinking_token_budget(3072, 2048) == 1536  # Reserves >=512 answer tokens
+    assert effective_thinking_token_budget(0, 4608) is None
+    assert effective_thinking_token_budget(None, 4608) is None
+    assert effective_thinking_token_budget(3072, 200) is None
+
+    class _Tok:
+        unk_token_id = 0
+
+        def convert_tokens_to_ids(self, tok: str) -> int:
+            return {"<channel|>": 107, "<|channel>": 106}.get(tok, 0)
+
+    assert resolve_gemma4_reasoning_end_token_id(_Tok(), "<channel|>") == 107
+    assert resolve_gemma4_reasoning_end_token_id(_Tok(), "<missing>") is None
+
+    # OpenAI payload omits thinking_token_budget by default (safe for OpenRouter/external APIs) and includes it when set.
+    c_default = OpenAICompatibleClient("http://localhost:8000", "google/gemma-4-26B-A4B-it")
+    p_default = c_default.build_chat_payload([{"role": "user", "content": "hi"}], max_tokens=4608)
+    assert "thinking_token_budget" not in p_default
+
+    c_capped = OpenAICompatibleClient(
+        "http://localhost:8000",
+        "google/gemma-4-26B-A4B-it",
+        thinking_token_budget=3072,
+    )
+    p_capped = c_capped.build_chat_payload([{"role": "user", "content": "hi"}], max_tokens=4608)
+    assert p_capped["thinking_token_budget"] == 3072
+
+    # Tiny pure-Python tensor shim verifying ThinkingBudgetLogitsProcessor without requiring torch on CPU.
+    class _BoolVec:
+        def __init__(self, vals: list[bool]) -> None:
+            self._vals = vals
+
+        def any(self) -> bool:
+            return any(self._vals)
+
+    class _Row1D:
+        def __init__(self, vals: list[int]) -> None:
+            self._vals = vals
+            self.shape = (len(vals),)
+
+        def __eq__(self, other: object) -> _BoolVec:
+            return _BoolVec([v == other for v in self._vals])
+
+    class _Ids2D:
+        def __init__(self, rows: list[list[int]]) -> None:
+            self._rows = rows
+
+        def __getitem__(self, key):
+            b, sl = key
+            return _Row1D(self._rows[b][sl])
+
+    class _Scores2D:
+        def __init__(self, rows: list[list[float]]) -> None:
+            self._rows = [list(r) for r in rows]
+            self.shape = (len(rows), len(rows[0]))
+
+        def __setitem__(self, key, val: float) -> None:
+            b, col = key
+            if isinstance(col, slice):
+                for j in range(len(self._rows[b])):
+                    self._rows[b][j] = val
+            else:
+                self._rows[b][col] = val
+
+    proc = ThinkingBudgetLogitsProcessor(
+        prompt_len=2,
+        max_thinking_tokens=3,
+        reasoning_end_token_id=4,
+        thought_open_in_prompt=True,
+    )
+    # 1. Under budget (2 generated tokens < 3): logits untouched.
+    s1 = _Scores2D([[1.0, 2.0, 3.0, 4.0, 0.5]])
+    proc(_Ids2D([[10, 11, 20, 21]]), s1)
+    assert s1._rows == [[1.0, 2.0, 3.0, 4.0, 0.5]]
+
+    # 2. At budget (3 generated tokens, no <channel|> yet): force token 4!
+    s2 = _Scores2D([[1.0, 2.0, 3.0, 4.0, 0.5]])
+    proc(_Ids2D([[10, 11, 20, 21, 22]]), s2)
+    assert s2._rows[0][4] == 0.0
+    assert all(s2._rows[0][j] == float("-inf") for j in (0, 1, 2, 3))
+
+    # 3. Already closed (<channel|>=4 appeared): logits untouched during answer generation!
+    s3 = _Scores2D([[1.0, 2.0, 3.0, 4.0, 0.5]])
+    proc(_Ids2D([[10, 11, 20, 21, 22, 4, 30]]), s3)
+    assert s3._rows == [[1.0, 2.0, 3.0, 4.0, 0.5]]
+
+    # 4. Non-thinking prompt (thought_open_in_prompt=False, no start token): never forces <channel|>!
+    proc_closed = ThinkingBudgetLogitsProcessor(
+        prompt_len=2,
+        max_thinking_tokens=3,
+        reasoning_end_token_id=4,
+        thought_open_in_prompt=False,
+        reasoning_start_token_id=9,
+    )
+    s4 = _Scores2D([[1.0, 2.0, 3.0, 4.0, 0.5]])
+    proc_closed(_Ids2D([[10, 11, 20, 21, 22]]), s4)
+    assert s4._rows == [[1.0, 2.0, 3.0, 4.0, 0.5]]
+

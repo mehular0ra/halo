@@ -51,9 +51,10 @@ rewards:
     weight: 1.0
     exponent: 2.0
 
-# --- Ray Workers ---
-rollout_actor_budget: 64
-max_concurrent_rollouts: 32
+# --- Ray Workers (shared local Ray head on HF Jobs h200x2: 16 actors <= 32 Ray CPUs) ---
+ray_address: "auto"
+rollout_actor_budget: 16
+max_concurrent_rollouts: 16
 
 # --- vLLM Servers ---
 rollout_server_configs:
@@ -61,10 +62,10 @@ rollout_server_configs:
   group_port: 51216
 - url: "http://localhost:8001"
   group_port: 51217
-rollout_connection_timeout: 180.0
-request_timeout: 300.0
+rollout_connection_timeout: 300.0
+request_timeout: 600.0
 max_retries: 1
-episode_timeout: 1200
+episode_timeout: 1500
 
 # --- Rollout Generation ---
 rollout_temperature: 1.0
@@ -72,7 +73,7 @@ rollout_top_p: 1.0
 rollout_top_k: -1
 rollout_min_p: 0.0
 rollout_repetition_penalty: 1.0
-rollout_max_tokens: 8192
+rollout_max_tokens: 6144
 rollout_max_thinking_tokens: 3072
 rollout_max_answer_tokens: 1536
 rollout_max_episode_tokens: 32768
@@ -83,7 +84,7 @@ enable_prefetch: true
 
 # --- Dataset (disjoint train + validation splits on HF; leave test_size unset) ---
 dataset:
-- your-hf-org/openclinician-rl-stage2b-hard-v2
+- mehularora2399/openclinician-rl-stage2a-v2
 
 # --- Sequence Lengths ---
 max_prompt_length: null
@@ -114,7 +115,7 @@ mask_truncated_completions: false
 # --- Training (60-step controlled ablation) ---
 per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
-eval_rollout_batch_size: 32
+eval_rollout_batch_size: 16
 gradient_accumulation_steps: 16
 max_steps: 60
 learning_rate: 2.0e-06
@@ -132,6 +133,7 @@ fp32_grad_reduce: true
 output_dir: checkpoints/env-grpo-gemma4-26b-a4b-clinician-maxrl-ablation-lora
 save_steps: 20
 save_total_limit: 3
+save_only_model: true
 
 # --- Eval ---
 eval_strategy: steps
