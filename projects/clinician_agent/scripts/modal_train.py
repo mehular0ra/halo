@@ -30,7 +30,8 @@ try:
 except ImportError:  # Allow CPU syntax/import validation outside Modal CLI environments.
     modal = None  # type: ignore[assignment]
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+_HERE = Path(__file__).resolve()
+REPO_ROOT = _HERE.parents[3] if len(_HERE.parents) > 3 else Path("/workspace")
 HALO_HOPPER_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 VLLM_GEMMA4_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
 PLACEHOLDER_DATASET_ID = "your-hf-org/openclinician-sft-v1"
