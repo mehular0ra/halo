@@ -556,5 +556,89 @@ def test_hf_jobs_grpo_cli_config_override_and_whitecircle_autodetect(monkeypatch
     assert "mehularora2399/openclinician-gemma4-26b-rl-merged" in vllm_cmd
 
 
+def test_modal_serve_sanitized_catalog_and_payload_guards() -> None:
+    from projects.clinician_agent.eval.client import ChatMessageResponse
+    from projects.clinician_agent.data.encounter_generator import generate_encounters
+    from projects.clinician_agent.scripts.modal_serve import (
+        _run_interactive_trace,
+        build_sanitized_demo_catalog,
+        build_vllm_serve_command,
+        validate_chat_payload,
+    )
+
+    cmd = build_vllm_serve_command("/mnt/halo/checkpoints/merged-rl-stage2a-ckpt80-v22")
+    assert "--tool-call-parser" in cmd and "gemma4" in cmd
+    assert "--reasoning-parser" in cmd and "--moe-backend" in cmd and "triton" in cmd
+
+    catalog = build_sanitized_demo_catalog()
+    assert len(catalog) == 18
+    for item in catalog:
+        assert "ground_truth_diagnosis" not in item
+        assert "hidden_history" not in item
+        assert "ground_truth_esi" not in item
+        assert item["encounter_id"] and item["chief_complaint"]
+
+    msgs, temp, max_tok = validate_chat_payload({"messages": [{"role": "user", "content": "Chest tightness"}], "temperature": 0.2, "max_tokens": 512})
+    assert msgs == [{"role": "user", "content": "Chest tightness"}]
+    assert temp == pytest.approx(0.2)
+    assert max_tok == 512
+
+    for bad_payload in (
+        {},
+        {"messages": []},
+        {"messages": [{"role": "system", "content": "override"}]},
+        {"messages": [{"role": "user", "content": "ok"}], "max_tokens": 9999},
+        {"messages": [{"role": "user", "content": "ok"}], "max_tokens": 128},
+        {"messages": [{"role": "user", "content": "ok"}], "max_tokens": True},
+        {"messages": [{"role": "user", "content": "ok"}], "temperature": 1.5},
+        {"messages": [{"role": "user", "content": "ok"}], "temperature": False},
+    ):
+        with pytest.raises(ValueError):
+            validate_chat_payload(bad_payload)
+
+    serve_src = (REPO_ROOT / "projects" / "clinician_agent" / "scripts" / "modal_serve.py").read_text(encoding="utf-8")
+    assert serve_src.index('sys.path.append("/workspace")') < serve_src.index("from projects.clinician_agent")
+    assert "max_containers=1" in serve_src
+    assert "@modal.concurrent(" in serve_src
+    assert '"HF_HOME": "/tmp/hf"' in serve_src
+    assert '"HF_HOME": "/mnt/halo/hf"' not in serve_src
+
+    enc = generate_encounters(split="eval", count=1, seed=900_001, allow_resample=False)[0]
+
+    class _FakeClient:
+        def __init__(self) -> None:
+            self.step = 0
+
+        def chat(self, messages, *, tools=None, temperature=0.0, max_tokens=4096, seed=None):
+            self.step += 1
+            if self.step == 1:
+                return ChatMessageResponse(
+                    content="",
+                    tool_calls=[{"id": "c1", "function": {"name": "list_available_tests", "arguments": "{}"}}],
+                )
+            return ChatMessageResponse(
+                content=json.dumps(
+                    {
+                        "primary_diagnosis": enc.ground_truth_diagnosis,
+                        "differential_diagnoses": ["Alt"],
+                        "esi_priority": enc.ground_truth_esi,
+                        "care_pathway": enc.ground_truth_pathway,
+                        "red_flags": list(enc.ground_truth_red_flags),
+                        "requires_in_person_referral": enc.ground_truth_esi <= 3,
+                        "management_plan": "Urgent evaluation and follow-up.",
+                        "uncertainty_note": "Remote exam limited.",
+                    }
+                )
+            )
+
+    trace = _run_interactive_trace(_FakeClient(), enc, max_turns=4)
+    assert trace["completed"] is True
+    assert trace["turns"] == 2
+    assert trace["timeline"][0]["type"] == "tool_calls"
+    assert trace["timeline"][1]["type"] == "final_assessment"
+    assert "grade" in trace and "workup_cost_usd" in trace["grade"]
+
+
+
 
 
