@@ -276,6 +276,9 @@ def test_modal_runner_pins_halo_vllm_image_preserves_pythonpath_and_validates_da
     assert "VLLM_ENFORCE_STRICT_TOOL_CALLING" in modal_src
     assert "--thinking-token-budget" in modal_src
     assert "adapter_repo_id" in modal_src
+    assert "def run_healthbench_eval(" in modal_src
+    token_free_block = modal_src.split("def run_token_free_eval(")[0].split("def _stop_vllm_server(")[1]
+    assert "openclinician-judge-secret" not in token_free_block
     eval_img_block = modal_src.split("eval_image = (")[1].split("volume = modal.Volume")[0]
     assert '"PYTHONPATH"' not in eval_img_block
 

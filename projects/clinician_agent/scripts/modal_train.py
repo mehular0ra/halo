@@ -262,34 +262,10 @@ if modal is not None:
             api.upload_folder(folder_path=str(out_path), repo_id=hub_model_id, repo_type="model")
         return str(out_path)
 
-    @app.function(
-        image=eval_image,
-        gpu="H200",
-        volumes={"/mnt/halo": volume},
-        secrets=[modal.Secret.from_name("huggingface-secret")],
-        timeout=2 * 3600,
-    )
-    def run_token_free_eval(
-        model: str = "google/gemma-4-26B-A4B-it",
-        suite: str = "core",
-        seeds: str = "42",
-        temperature: float = 0.0,
-        concurrency: int = 64,
-        max_tokens: int = 4608,
-        thinking_token_budget: int = 3072,
-        output_subdir: str = "eval-base",
-    ) -> str:
-        import urllib.request
-
-        os.chdir("/workspace")
-        for subdir in ("hf", "hf/datasets", "tmp", "checkpoints", "artifacts"):
-            (Path("/mnt/halo") / subdir).mkdir(parents=True, exist_ok=True)
-        out_dir = Path(f"/mnt/halo/artifacts/{output_subdir}")
-        out_dir.mkdir(parents=True, exist_ok=True)
-
+    def _start_gemma4_vllm_server(model: str) -> subprocess.Popen[bytes]:
         vllm_env = dict(os.environ)
         vllm_env["VLLM_ENFORCE_STRICT_TOOL_CALLING"] = "0"
-        server = subprocess.Popen(
+        return subprocess.Popen(
             [
                 "vllm",
                 "serve",
@@ -315,22 +291,57 @@ if modal is not None:
             ],
             env=vllm_env,
         )
-        try:
-            ready = False
-            for _ in range(300):  # 600s timeout for cold 26B download + Triton compile
-                exit_code = server.poll()
-                if exit_code is not None:
-                    raise RuntimeError(f"vLLM server exited prematurely with code {exit_code}")
-                try:
-                    with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=2) as resp:
-                        if resp.status == 200:
-                            ready = True
-                            break
-                except Exception:
-                    time.sleep(2)
-            if not ready:
-                raise RuntimeError("vLLM server failed to become ready within 600s.")
 
+    def _wait_vllm_ready(server: subprocess.Popen[bytes], *, timeout_s: int = 600) -> None:
+        import urllib.request
+
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            exit_code = server.poll()
+            if exit_code is not None:
+                raise RuntimeError(f"vLLM server exited prematurely with code {exit_code}")
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=2) as resp:
+                    if resp.status == 200:
+                        return
+            except Exception:
+                time.sleep(2)
+        raise RuntimeError(f"vLLM server failed to become ready within {timeout_s}s.")
+
+    def _stop_vllm_server(server: subprocess.Popen[bytes]) -> None:
+        server.terminate()
+        try:
+            server.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=10)
+
+    @app.function(
+        image=eval_image,
+        gpu="H200",
+        volumes={"/mnt/halo": volume},
+        secrets=[modal.Secret.from_name("huggingface-secret")],
+        timeout=2 * 3600,
+    )
+    def run_token_free_eval(
+        model: str = "google/gemma-4-26B-A4B-it",
+        suite: str = "core",
+        seeds: str = "42",
+        temperature: float = 0.0,
+        concurrency: int = 64,
+        max_tokens: int = 4608,
+        thinking_token_budget: int = 3072,
+        output_subdir: str = "eval-base",
+    ) -> str:
+        os.chdir("/workspace")
+        for subdir in ("hf", "hf/datasets", "tmp", "checkpoints", "artifacts"):
+            (Path("/mnt/halo") / subdir).mkdir(parents=True, exist_ok=True)
+        out_dir = Path(f"/mnt/halo/artifacts/{output_subdir}")
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        server = _start_gemma4_vllm_server(model)
+        try:
+            _wait_vllm_ready(server, timeout_s=600)
             rc = subprocess.run(
                 [
                     "python3",
@@ -366,9 +377,83 @@ if modal is not None:
             summary_path = out_dir / f"eval_{suite}_summary.json"
             return summary_path.read_text(encoding="utf-8") if summary_path.exists() else ""
         finally:
-            server.terminate()
-            try:
-                server.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                server.kill()
-                server.wait(timeout=10)
+            _stop_vllm_server(server)
+
+    @app.function(
+        image=eval_image,
+        gpu="H200",
+        volumes={"/mnt/halo": volume},
+        secrets=[
+            modal.Secret.from_name("huggingface-secret"),
+            modal.Secret.from_name("openclinician-judge-secret"),
+        ],
+        timeout=2 * 3600,
+    )
+    def run_healthbench_eval(
+        model: str = "google/gemma-4-26B-A4B-it",
+        suite: str = "healthbench_pro",
+        judge_base_url: str = "https://inference.baseten.co/v1",
+        judge_model: str = "deepseek-ai/DeepSeek-V4-Pro-0813",
+        seed: int = 42,
+        concurrency: int = 16,
+        max_tokens: int = 4608,
+        thinking_token_budget: int = 3072,
+        judge_max_tokens: int = 4096,
+        limit: int = 0,
+        output_subdir: str = "healthbench-base",
+    ) -> str:
+        """Run extended HealthBench-Professional / HealthBench-Hard evaluation on Modal H200.
+
+        Kept strictly separate from ``run_token_free_eval`` (requires ``openclinician-judge-secret``
+        holding ``BASETEN_API_KEY`` / ``OPENROUTER_API_KEY`` / ``NEBIUS_API_KEY``).
+        """
+        os.chdir("/workspace")
+        for subdir in ("hf", "hf/datasets", "tmp", "checkpoints", "artifacts"):
+            (Path("/mnt/halo") / subdir).mkdir(parents=True, exist_ok=True)
+        out_dir = Path(f"/mnt/halo/artifacts/{output_subdir}")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_json = out_dir / f"{suite}_summary.json"
+
+        server = _start_gemma4_vllm_server(model)
+        try:
+            _wait_vllm_ready(server, timeout_s=600)
+            cmd = [
+                "python3",
+                "-m",
+                "projects.clinician_agent.eval.eval_healthbench_pro",
+                "--suite",
+                suite,
+                "--base-url",
+                "http://127.0.0.1:8000/v1",
+                "--model",
+                model,
+                "--judge-base-url",
+                judge_base_url,
+                "--judge-model",
+                judge_model,
+                "--max-tokens",
+                str(max_tokens),
+                "--thinking-token-budget",
+                str(thinking_token_budget),
+                "--judge-max-tokens",
+                str(judge_max_tokens),
+                "--seed",
+                str(seed),
+                "--concurrency",
+                str(concurrency),
+                "--output-json",
+                str(out_json),
+            ]
+            if limit > 0:
+                cmd.extend(["--limit", str(limit)])
+            rc = subprocess.run(
+                cmd,
+                env=_subprocess_env_with_workspace(),
+                check=False,
+            ).returncode
+            volume.commit()
+            if rc != 0:
+                raise RuntimeError(f"HealthBench evaluation failed with exit code {rc}")
+            return out_json.read_text(encoding="utf-8") if out_json.exists() else ""
+        finally:
+            _stop_vllm_server(server)
