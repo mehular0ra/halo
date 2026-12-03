@@ -282,6 +282,12 @@ def _matches_diagnosis(candidate: str, targets: list[str]) -> bool:
     if len(cand_words) > MAX_DIAGNOSIS_WORDS:
         return False
 
+    # Exact verbatim match against an official ground-truth target/alias always passes
+    # (handles canonical slash-named pathologies like DDXPlus "Bronchospasm / acute asthma exacerbation"
+    # without ever permitting extra stuffed tokens).
+    if any(cand_norm == _normalize_text(t) for t in targets if t):
+        return True
+
     # Block structural stuffing upfront (disjunctions, multi-comma lists, multi-parentheticals).
     if _STUFFING_SEP_RE.search(candidate) or candidate.count(",") >= 2 or candidate.count("(") >= 2:
         return False

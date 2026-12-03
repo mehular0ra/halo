@@ -869,6 +869,28 @@ def test_v22_clinical_specificity_anti_stuffing_rx_window_and_red_flag_aliases()
     )
     assert grader.grade_diagnosis(ClinicalAssessment(primary_diagnosis="Migraine without aura"), migraine_enc) == 1.0
 
+    # Exact verbatim match for official DDXPlus slash-named ground-truth pathologies (while slash stuffing stays 0.0)
+    ddx_slash_enc = PatientEncounter(
+        encounter_id="v22-ddx-slash",
+        source_dataset="ddxplus_ccby",
+        age=28,
+        sex="male",
+        chief_complaint="Wheezing",
+        initial_message="Short of breath.",
+        patient_temperament="cooperative",
+        available_modalities=(),
+        hidden_history=(HiddenHistoryItem("wheeze", ("wheeze",), "Yes.", is_critical_clue=True),),
+        ground_truth_diagnosis="Bronchospasm / acute asthma exacerbation",
+        ground_truth_esi=2,
+        ground_truth_pathway="urgent_ed_escalation",
+    )
+    assert grader.grade_diagnosis(
+        ClinicalAssessment(primary_diagnosis="Bronchospasm / acute asthma exacerbation"), ddx_slash_enc
+    ) == 1.0
+    assert grader.grade_diagnosis(
+        ClinicalAssessment(primary_diagnosis="Bronchospasm / acute asthma exacerbation / PE"), ddx_slash_enc
+    ) == 0.0
+
     # 5. NB-2: Respiratory distress & ketoacidosis aliases work; bare hypoxemia does NOT earn airway_compromise.
     rf_airway, missed_airway = grader.grade_red_flags(("respiratory_distress",), ("airway_compromise",))
     assert rf_airway == 1.0 and not missed_airway
