@@ -1283,4 +1283,86 @@ if modal is not None:
             raise RuntimeError(f"Halo {mode} 1xH200 training failed with exit code {rc}")
         return rc
 
+    @app.function(
+        image=eval_image,
+        gpu="H200",
+        volumes={"/mnt/halo": volume},
+        secrets=[modal.Secret.from_name("huggingface-secret")],
+        timeout=2 * 3600,
+    )
+    def collect_e4b_rollouts(
+        mode: str,
+        model: str,
+        dataset_volume_relpath: str,
+        output_subdir: str,
+        output_filename: str = "rollouts.jsonl",
+        min_objective: float = 0.70,
+        keep_all_best: bool = False,
+        num_generations: int = 6,
+        temperature: float = 0.25,
+        concurrency: int = 48,
+    ) -> str:
+        """Run fast vLLM rollout collection on Modal H200 for E4B teacher distillation SFT or Offline GRPO."""
+        if mode not in ("distill-sft", "offline-grpo"):
+            raise ValueError(f"Unsupported collect mode {mode!r}; expected 'distill-sft' or 'offline-grpo'.")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{1,100}\.jsonl", output_filename.strip()) or ".." in output_filename:
+            raise ValueError(f"Invalid --output-filename: {output_filename!r}")
+        dataset_path = _resolve_volume_subpath(
+            Path("/mnt/halo"),
+            dataset_volume_relpath,
+            flag_name="--dataset-volume-relpath",
+        )
+        if not dataset_path.is_file():
+            raise FileNotFoundError(f"Dataset JSONL not found on Modal volume: {dataset_path}")
+        out_dir = _resolve_volume_subpath(
+            Path("/mnt/halo/artifacts"),
+            output_subdir,
+            flag_name="--output-subdir",
+        )
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_jsonl = _resolve_volume_subpath(out_dir, output_filename.strip(), flag_name="--output-filename")
+        summary_json = out_dir / f"{out_jsonl.stem}_summary.json"
+
+        os.chdir("/workspace")
+        for subdir in ("hf", "hf/datasets", "tmp", "checkpoints", "artifacts", "datasets"):
+            (Path("/mnt/halo") / subdir).mkdir(parents=True, exist_ok=True)
+
+        server = _start_gemma4_vllm_server(model)
+        try:
+            _wait_vllm_ready(server, timeout_s=600)
+            cmd = [
+                "python3",
+                "-m",
+                "projects.clinician_agent.data.collect_e4b_offline_data",
+                "--mode",
+                mode,
+                "--base-url",
+                "http://127.0.0.1:8000/v1",
+                "--model",
+                model,
+                "--dataset-jsonl",
+                str(dataset_path),
+                "--output-jsonl",
+                str(out_jsonl),
+                "--summary-json",
+                str(summary_json),
+                "--min-objective",
+                str(min_objective),
+                "--num-generations",
+                str(num_generations),
+                "--temperature",
+                str(temperature),
+                "--concurrency",
+                str(concurrency),
+            ]
+            if keep_all_best:
+                cmd.append("--keep-all-best")
+            rc = subprocess.run(cmd, env=_subprocess_env_with_workspace(), check=False).returncode
+            volume.commit()
+            if rc != 0:
+                raise RuntimeError(f"collect_e4b_offline_data ({mode}) failed with exit code {rc}")
+            return summary_json.read_text(encoding="utf-8") if summary_json.exists() else ""
+        finally:
+            _stop_vllm_server(server)
+
 

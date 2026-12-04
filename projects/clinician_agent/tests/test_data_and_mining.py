@@ -476,3 +476,140 @@ def test_guideline_synthesizer_filters_admin_docs_heldout_collisions_and_auditor
         )
 
 
+def test_collect_e4b_offline_data_and_gemma4_jinja_prefix_invariant() -> None:
+    import copy
+    import json
+    from pathlib import Path
+
+    from projects.clinician_agent.data.collect_e4b_offline_data import (
+        collect_offline_grpo_group,
+        run_teacher_episode,
+    )
+    from projects.clinician_agent.data.encounter_generator import CLINICIAN_TOOL_SCHEMAS, generate_encounters
+    from projects.clinician_agent.eval.client import ChatMessageResponse, prepare_messages_for_gemma4_template
+
+    enc = generate_encounters(split="val", count=1, seed=500_001)[0]
+    final_payload = json.dumps(
+        {
+            "primary_diagnosis": enc.ground_truth_diagnosis,
+            "differential_diagnoses": ["Alternative condition"],
+            "esi_priority": enc.ground_truth_esi,
+            "care_pathway": enc.ground_truth_pathway,
+            "red_flags": list(enc.ground_truth_red_flags),
+            "requires_in_person_referral": enc.ground_truth_esi <= 3,
+            "management_plan": "Evidence-based management and clear return precautions.",
+            "uncertainty_note": "Remote telemedicine limitations noted.",
+        }
+    )
+
+    class _FakeClient:
+        def __init__(self, *, malformed_args: bool = False) -> None:
+            self.calls = 0
+            self.malformed_args = malformed_args
+            self.tools_seen: list[bool] = []
+
+        def chat(self, messages, *, tools=None, temperature=0.0, max_tokens=2048, seed=42):
+            self.calls += 1
+            self.tools_seen.append(tools is not None)
+            if not any(m.get("role") == "tool" for m in messages):
+                bad_or_ok_args = "{bad json" if self.malformed_args else "{}"
+                return ChatMessageResponse(
+                    content="",
+                    tool_calls=[
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "list_available_tests", "arguments": bad_or_ok_args},
+                        }
+                    ],
+                    raw={"choices": [{"message": {"reasoning_content": "Check available modalities first."}}]},
+                )
+            # During G final sampling (temperature > 0), inject: (a) stray tool call, (b) raw <|tool_call>, (c) empty reasoning
+            if temperature > 0.0 and self.calls == 3:
+                return ChatMessageResponse(
+                    content="",
+                    tool_calls=[{"id": "stray", "type": "function", "function": {"name": "ask_patient", "arguments": '{"question":"x"}'}}],
+                    raw={"choices": [{"message": {"reasoning_content": "Stray tool call."}}]},
+                )
+            if temperature > 0.0 and self.calls == 4:
+                return ChatMessageResponse(
+                    content="<|tool_call>call:ask_patient{question:\"hi\"}<tool_call|>",
+                    tool_calls=[],
+                    raw={"choices": [{"message": {"reasoning_content": "Leaked tag."}}]},
+                )
+            if temperature > 0.0 and self.calls == 5:
+                return ChatMessageResponse(
+                    content=final_payload,
+                    tool_calls=[],
+                    raw={"choices": [{"message": {"reasoning_content": ""}}]},
+                )
+            return ChatMessageResponse(
+                content=final_payload,
+                tool_calls=[],
+                raw={"choices": [{"message": {"reasoning_content": f"Synthesizing clinical clues ({self.calls})."}}]},
+            )
+
+    # 1. Teacher distillation episode preserves reasoning_content, tool_calls, and JSON tools schema
+    ep = run_teacher_episode(_FakeClient(), enc, seed=42, temperature=0.0)
+    assert ep["completed"] is True
+    assert ep["messages"][2]["role"] == "assistant"
+    assert ep["messages"][2]["tool_calls"][0]["function"]["name"] == "list_available_tests"
+    assert ep["messages"][3]["role"] == "tool"
+    assert ep["messages"][-1]["reasoning_content"]
+    assert isinstance(json.loads(ep["tools"]), list)
+
+    # 2. Malformed JSON tool arguments MUST reject both SFT episode and Offline GRPO prefix cleanly
+    bad_ep = run_teacher_episode(_FakeClient(malformed_args=True), enc, seed=42, temperature=0.0)
+    assert bad_ep["completed"] is False
+    assert bad_ep["zero_harm"] is False
+    assert collect_offline_grpo_group(_FakeClient(malformed_args=True), enc, num_generations=4, base_seed=42) is None
+
+    # 3. Offline GRPO collector passes tools=CLINICIAN_TOOL_SCHEMAS on ALL calls, skips stray/leaked/empty-reasoning samples
+    fc = _FakeClient()
+    grp = collect_offline_grpo_group(fc, enc, num_generations=4, base_seed=42)
+    assert grp is not None
+    assert all(fc.tools_seen), "Offline GRPO sampling must always pass tools=CLINICIAN_TOOL_SCHEMAS for prompt parity"
+    assert grp["prompt"][-1]["role"] == "tool"
+    assert len(grp["completions"]) == 4  # 1 greedy + 3 clean sampled (3 bad samples cleanly skipped!)
+    assert len(grp["env_rewards"]) == 4
+    for comp in grp["completions"]:
+        assert comp[0]["role"] == "assistant"
+        assert comp[0]["reasoning_content"]
+        assert "<|tool_call>" not in comp[0]["content"]
+
+    # Verify against Halo's real gemma4-reasoning-effort.jinja template whenever jinja2 is installed!
+    try:
+        from jinja2 import Environment
+    except ImportError:
+        return
+
+    repo_root = Path(__file__).resolve().parents[3]
+    tmpl_src = (repo_root / "jinja-templates" / "gemma4" / "gemma4-reasoning-effort.jinja").read_text(encoding="utf-8")
+    env = Environment()
+    env.globals["raise_exception"] = lambda msg: (_ for _ in ()).throw(RuntimeError(msg))
+    tmpl = env.from_string(tmpl_src)
+
+    prompt_msgs = prepare_messages_for_gemma4_template(copy.deepcopy(grp["prompt"]))
+    rendered_prompt_gen = tmpl.render(
+        messages=prompt_msgs,
+        tools=CLINICIAN_TOOL_SCHEMAS,
+        add_generation_prompt=True,
+        enable_thinking=True,
+    )
+    rendered_prompt_raw = tmpl.render(
+        messages=prompt_msgs,
+        tools=CLINICIAN_TOOL_SCHEMAS,
+        add_generation_prompt=False,
+        enable_thinking=True,
+    )
+    for comp in grp["completions"]:
+        rendered_full = tmpl.render(
+            messages=prompt_msgs + comp,
+            tools=CLINICIAN_TOOL_SCHEMAS,
+            add_generation_prompt=False,
+            enable_thinking=True,
+        )
+        assert rendered_full.startswith(rendered_prompt_gen)
+        assert rendered_full.startswith(rendered_prompt_raw)
+
+
