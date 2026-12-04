@@ -45,7 +45,7 @@ drop_degenerate_groups: true
 use_chunked_grpo_logprobs: true
 
 # --- Sequence Lengths ---
-max_prompt_length: 4096
+max_prompt_length: 6144
 max_completion_length: 4608
 
 # --- Training ---
