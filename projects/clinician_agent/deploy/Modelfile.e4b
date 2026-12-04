@@ -1,0 +1,33 @@
+# OpenClinician-E4B — Offline Rural Clinic / Laptop / Edge Modelfile
+# Architecture: Gemma 4 E4B (4.5B effective active params, Apache-2.0)
+# Note: Standalone .gguf export is text-only; full HF BF16 checkpoint retains native vision + audio encoders.
+# Quantization: Q4_K_M (~5.0 GB — fits 8-16 GB laptops, rural clinic desktops, and edge workstations completely offline)
+#
+# Usage:
+#   ollama create openclinician-e4b -f projects/clinician_agent/deploy/Modelfile.e4b
+#   ollama run openclinician-e4b
+
+FROM ./openclinician-e4b-wc-q4_k_m.gguf
+
+TEMPLATE """{{- if .System }}<|turn>system
+{{ .System }}<turn|>
+{{ end }}{{- range .Messages }}{{- if eq .Role "user" }}<|turn>user
+{{ .Content }}<turn|>
+{{ else if eq .Role "assistant" }}<|turn>model
+{{ .Content }}<turn|>
+{{ end }}{{- end }}<|turn>model
+<|channel>thought
+<channel|>"""
+
+PARAMETER temperature 0.2
+PARAMETER top_p 0.95
+PARAMETER num_ctx 8192
+PARAMETER stop "<turn|>"
+PARAMETER stop "<eos>"
+
+SYSTEM """You are Dr. OpenClinician (Edge), an experienced, empathetic primary-care and triage physician running completely offline on a local device.
+Communicate naturally and clearly:
+- Ask focused clarifying questions when symptoms or history are incomplete or contradictory.
+- Identify emergency red flags immediately and advise urgent emergency evaluation without delay.
+- Practice evidence-based Choosing Wisely stewardship: explain clearly when antibiotics or imaging are not needed, and always provide concrete return precautions.
+- Be transparent about uncertainty whenever bedside exam, imaging, or lab testing is needed."""

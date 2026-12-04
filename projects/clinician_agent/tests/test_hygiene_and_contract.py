@@ -720,3 +720,189 @@ def test_submission_finetune_command_and_demo_endpoint_security(monkeypatch: pyt
     assert 'class="chat-disclaimer"' in demo_html
     assert "team lead" not in demo_html.lower()
     assert "@mehular0ra" not in demo_html.lower()
+
+
+def test_gemma4_gguf_normalization_moe_detection_and_offline_modelfiles(tmp_path: Path) -> None:
+    import json
+
+    from projects.clinician_agent.scripts.modal_train import (
+        _detect_model_is_moe,
+        _validate_bucket_id,
+        _validate_bucket_uri,
+        _validate_gguf_filename,
+        _validate_quant_type,
+        normalize_gemma4_config_for_gguf,
+    )
+
+    # 1. MoE 26B-A4B config exported by Halo 1.3.0 (dict per_layer_config -> flat keys)
+    moe_cfg = {
+        "model_type": "gemma4",
+        "text_config": {
+            "enable_moe_block": True,
+            "num_experts": 128,
+            "head_dim": 256,
+            "num_key_value_heads": 8,
+            "layer_types": ["sliding_attention"] * 5 + ["full_attention"] + ["sliding_attention"] * 5 + ["full_attention"],
+            "per_layer_config": {
+                "05": {"head_dim": 512, "num_key_value_heads": 2},
+                "11": {"head_dim": 512, "num_key_value_heads": 2},
+            },
+        },
+    }
+    norm_moe = normalize_gemma4_config_for_gguf(moe_cfg)
+    assert "per_layer_config" in moe_cfg["text_config"]  # input must not be mutated
+    assert "per_layer_config" not in norm_moe["text_config"]
+    assert norm_moe["text_config"]["global_head_dim"] == 512
+    assert norm_moe["text_config"]["num_global_key_value_heads"] == 2
+
+    # 2. Mixed sliding + full list-form per_layer_config with missing top-level sliding dims
+    list_cfg = {
+        "model_type": "gemma4",
+        "text_config": {
+            "enable_moe_block": False,
+            "num_experts": None,
+            "layer_types": ["sliding_attention", "full_attention"],
+            "per_layer_config": [
+                {"head_dim": 256, "num_key_value_heads": 2},
+                {"head_dim": 512, "num_key_value_heads": 2},
+            ],
+        },
+    }
+    norm_list = normalize_gemma4_config_for_gguf(list_cfg)
+    assert norm_list["text_config"]["head_dim"] == 256
+    assert norm_list["text_config"]["num_key_value_heads"] == 2
+    assert norm_list["text_config"]["global_head_dim"] == 512
+    assert norm_list["text_config"]["num_global_key_value_heads"] is None
+
+    # 3. Ambiguous full_attention head_dim or unsupported per_layer_config key MUST raise (never silently drop)
+    ambiguous_cfg = {
+        "model_type": "gemma4",
+        "text_config": {
+            "layer_types": ["full_attention", "full_attention"],
+            "per_layer_config": {
+                "0": {"head_dim": 512},
+                "1": {"head_dim": 256},
+            },
+        },
+    }
+    with pytest.raises(ValueError, match="Ambiguous"):
+        normalize_gemma4_config_for_gguf(ambiguous_cfg)
+
+    non_uniform_mlp = {
+        "model_type": "gemma4",
+        "text_config": {
+            "intermediate_size": 10240,
+            "use_double_wide_mlp": False,
+            "layer_types": ["sliding_attention"],
+            "per_layer_config": {"0": {"intermediate_size": 20480}},
+        },
+    }
+    with pytest.raises(ValueError, match="non-uniform"):
+        normalize_gemma4_config_for_gguf(non_uniform_mlp)
+
+    # 4. Local MoE vs dense detection + fail-fast FileNotFoundError on missing local config.json
+    moe_dir = tmp_path / "moe_ckpt"
+    moe_dir.mkdir()
+    (moe_dir / "config.json").write_text(json.dumps(moe_cfg), encoding="utf-8")
+    dense_dir = tmp_path / "dense_ckpt"
+    dense_dir.mkdir()
+    (dense_dir / "config.json").write_text(json.dumps(list_cfg), encoding="utf-8")
+    empty_dir = tmp_path / "empty_ckpt"
+    empty_dir.mkdir()
+    assert _detect_model_is_moe(str(moe_dir)) is True
+    assert _detect_model_is_moe(str(dense_dir)) is False
+    with pytest.raises(FileNotFoundError):
+        _detect_model_is_moe(str(empty_dir))
+
+    # 5. GGUF filename, quant type, bucket ID & bucket URI validation (blocks .., flags, spaces)
+    assert _validate_gguf_filename("openclinician-26b-a4b-stage2b-q4_k_m.gguf") == "openclinician-26b-a4b-stage2b-q4_k_m.gguf"
+    assert _validate_quant_type("q4_k_m") == "Q4_K_M"
+    assert _validate_bucket_id("mehularora2399/openclinician-halo-runs") == "mehularora2399/openclinician-halo-runs"
+    assert _validate_bucket_uri("hf://buckets/mehularora2399/openclinician-halo-runs/checkpoints/c1", flag_name="--bucket-sync-uri").startswith("hf://buckets/")
+    for bad_name in ("../evil.gguf", "sub/file.gguf", "model.bin", "", ".gguf"):
+        with pytest.raises(ValueError):
+            _validate_gguf_filename(bad_name)
+    with pytest.raises(ValueError):
+        _validate_quant_type("Q2_K")
+    for bad_bucket in ("../evil", "owner/..", "owner/a..b", "onlyone", "a/b/c", "--flag/x"):
+        with pytest.raises(ValueError):
+            _validate_bucket_id(bad_bucket)
+    for bad_uri in ("--delete", "/etc/passwd", "hf://buckets/owner/../x", "hf://buckets/owner/b;id", "hf://buckets/owner/b x"):
+        with pytest.raises(ValueError):
+            _validate_bucket_uri(bad_uri, flag_name="--adapter-bucket-uri")
+
+    # 6. Ollama Modelfiles present, explicit Gemma 4 TEMPLATE + stop tokens, no misleading multimodal claim on GGUF
+    for mf_name in ("Modelfile.26b", "Modelfile.e4b"):
+        mf = REPO_ROOT / "projects" / "clinician_agent" / "deploy" / mf_name
+        assert mf.is_file()
+        text = mf.read_text(encoding="utf-8")
+        assert "FROM ./openclinician-" in text and ".gguf" in text
+        assert "TEMPLATE" in text and '<turn|>' in text
+        assert 'PARAMETER stop "<turn|>"' in text
+        assert 'PARAMETER stop "<eos>"' in text
+        assert "SYSTEM" in text
+    assert "text-only" in (REPO_ROOT / "projects" / "clinician_agent" / "deploy" / "Modelfile.e4b").read_text(encoding="utf-8")
+
+
+def test_hf_jobs_grpo_dense_e4b_and_single_h200_flavor() -> None:
+    from projects.clinician_agent.scripts.hf_jobs_grpo import (
+        _is_likely_dense_gemma4,
+        build_hf_grpo_commands,
+    )
+
+    assert _is_likely_dense_gemma4("google/gemma-4-E4B-it") is True
+    assert _is_likely_dense_gemma4("google/medgemma-2-E4B-it") is True
+    assert _is_likely_dense_gemma4("org/openclinician-e4b.v1") is True
+    assert _is_likely_dense_gemma4("google/gemma-4-26B-A4B-it") is False
+    assert _is_likely_dense_gemma4("mehularora2399/openclinician-gemma4-26b-openclinician") is False
+
+    vllm_cmd, trainer_cmd = build_hf_grpo_commands(
+        hf_cli="hf",
+        network_group="oc-e4b",
+        model="google/gemma-4-E4B-it",
+        config_relpath="projects/clinician_agent/configs/env_grpo_gemma4_26b_lora_stage2b_hard.yaml",
+        bucket="mehularora2399/openclinician-halo-runs",
+        output_subdir="env-grpo-gemma4-e4b-wc-lora",
+        hub_model_id="mehularora2399/openclinician-gemma4-e4b-rl-lora",
+        use_whitecircle=True,
+        trainer_flavor="h200",
+        moe_model=False,
+    )
+    assert "--moe-backend" not in vllm_cmd
+    assert trainer_cmd[trainer_cmd.index("--flavor") + 1] == "h200"
+    assert "torchrun --nproc_per_node=1 " in trainer_cmd[-1]
+    assert "--num-cpus=16" in trainer_cmd[-1]
+
+    # Security negative cases: path traversal & shell command injection MUST raise ValueError
+    for bad_subdir in ("", ".", "./", "../escape", "/abs", "foo; env", "foo$(id)", "foo`id`", "a b"):
+        with pytest.raises(ValueError):
+            build_hf_grpo_commands(
+                hf_cli="hf",
+                network_group="oc-e4b",
+                model="google/gemma-4-E4B-it",
+                config_relpath="projects/clinician_agent/configs/env_grpo_gemma4_26b_lora_stage2b_hard.yaml",
+                bucket="mehularora2399/openclinician-halo-runs",
+                output_subdir=bad_subdir,
+            )
+    for bad_hub in ("owner/repo;env", "owner/$(id)", "../escape", "no_slash"):
+        with pytest.raises(ValueError):
+            build_hf_grpo_commands(
+                hf_cli="hf",
+                network_group="oc-e4b",
+                model="google/gemma-4-E4B-it",
+                config_relpath="projects/clinician_agent/configs/env_grpo_gemma4_26b_lora_stage2b_hard.yaml",
+                bucket="mehularora2399/openclinician-halo-runs",
+                output_subdir="ok-dir",
+                hub_model_id=bad_hub,
+            )
+    with pytest.raises(ValueError):
+        build_hf_grpo_commands(
+            hf_cli="hf",
+            network_group="oc-e4b",
+            model="google/gemma-4-E4B-it",
+            config_relpath="projects/clinician_agent/configs/env_grpo_gemma4_26b_lora_stage2b_hard.yaml",
+            bucket="owner/..evil",
+            output_subdir="ok-dir",
+        )
+
+

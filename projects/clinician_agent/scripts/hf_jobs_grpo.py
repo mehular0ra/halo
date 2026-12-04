@@ -6,15 +6,16 @@ Verified against Halo 1.3.0 ``human-docs/huggingface-jobs.md#online-grpo-in-a-ne
   so BOTH containers mount ONLY remote HF Hub bucket volumes (zero local ``./`` bind mounts):
   - Container 1 (``1x h200``): ``public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0`` mounting
     ``hf://buckets/<bucket>:/outputs:ro``, serving Gemma 4 with ``--weight-transfer-config '{"backend":"nccl"}'``,
-    ``--moe-backend triton``, ``VLLM_ENFORCE_STRICT_TOOL_CALLING=0``, ``--return-tokens-as-token-ids``,
+    ``--moe-backend triton`` (MoE models only; omitted for dense E4B/E2B/31B via ``--architecture``),
+    ``VLLM_ENFORCE_STRICT_TOOL_CALLING=0``, ``--return-tokens-as-token-ids``,
     ``--logprobs-mode processed_logprobs``, ``--max-model-len 36864``, and Gemma 4 tool/reasoning parsers.
-  - Container 2 (``h200x2``): ``public.ecr.aws/whitecircle/halo:hopper-1.3.0`` joining the same
-    ``--network-group``, mounting ``hf://buckets/<bucket>:/outputs``, resolving
+  - Container 2 (``h200`` or ``h200x2`` via ``--trainer-flavor``): ``public.ecr.aws/whitecircle/halo:hopper-1.3.0``
+    joining the same ``--network-group``, mounting ``hf://buckets/<bucket>:/outputs``, resolving
     ``http://${HF_NETWORK_GROUP_PREFIX:-}vllm:8000`` into the GRPO YAML, waiting for vLLM ``/health``,
-    and running ``torchrun --nproc_per_node=2 launch_env_grpo.py``.
+    and running ``torchrun --nproc_per_node={1|2} launch_env_grpo.py``.
 
 Supports both ``--mode env-only`` (direct Env-GRPO baseline ablation) and ``--mode whitecircle``
-(full Env-GRPO + 6 White Circle clinical safety policies). Remember to cancel the vLLM job as soon
+(full Env-GRPO + White Circle clinical safety policies). Remember to cancel the vLLM job as soon
 as the trainer job completes so the idle H200 stops billing.
 """
 
@@ -23,6 +24,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -30,6 +32,29 @@ from pathlib import Path
 VLLM_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
 TRAIN_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 DEFAULT_CODE_PREFIX = "openclinician_code"
+_SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def _validate_safe_relpath(value: str, *, flag_name: str) -> str:
+    cleaned = value.strip().strip("/") if flag_name == "--code-prefix" else value.strip()
+    if not cleaned or cleaned.startswith("/") or any(ch.isspace() for ch in cleaned):
+        raise ValueError(f"Invalid {flag_name} {value!r}; expected safe relative path without whitespace.")
+    parts = cleaned.split("/")
+    if any(not _SAFE_SEGMENT_RE.fullmatch(p) or p in (".", "..") or ".." in p for p in parts):
+        raise ValueError(
+            f"Invalid {flag_name} {value!r}; each path segment must match [A-Za-z0-9][A-Za-z0-9._-]* without '..'."
+        )
+    return cleaned
+
+
+def _validate_repo_or_bucket_id(value: str, *, flag_name: str) -> str:
+    cleaned = value.strip()
+    parts = cleaned.split("/")
+    if len(parts) != 2 or any(
+        not _SAFE_SEGMENT_RE.fullmatch(p) or p in (".", "..") or ".." in p for p in parts
+    ):
+        raise ValueError(f"Invalid {flag_name} {value!r}; expected 'owner/name' without traversal or shell chars.")
+    return cleaned
 
 
 def patch_grpo_yaml_text(
@@ -99,14 +124,15 @@ def build_bucket_sync_commands(
     code_prefix: str = DEFAULT_CODE_PREFIX,
 ) -> list[list[str]]:
     """Build deterministic ``hf buckets sync`` commands to stage OpenClinician code + Gemma 4 template."""
-    prefix = code_prefix.strip("/")
+    safe_bucket = _validate_repo_or_bucket_id(bucket, flag_name="--bucket")
+    prefix = _validate_safe_relpath(code_prefix, flag_name="--code-prefix")
     return [
         [
             hf_cli,
             "buckets",
             "sync",
             "./projects/clinician_agent",
-            f"hf://buckets/{bucket}/{prefix}/projects/clinician_agent",
+            f"hf://buckets/{safe_bucket}/{prefix}/projects/clinician_agent",
             "--delete",
             "--exclude",
             "__pycache__/*",
@@ -120,9 +146,15 @@ def build_bucket_sync_commands(
             "buckets",
             "sync",
             "./jinja-templates",
-            f"hf://buckets/{bucket}/{prefix}/jinja-templates",
+            f"hf://buckets/{safe_bucket}/{prefix}/jinja-templates",
         ],
     ]
+
+
+def _is_likely_dense_gemma4(model_id: str) -> bool:
+    """Return True when a Gemma 4 / MedGemma 2 repo name explicitly denotes a dense variant (E2B, E4B, 31B)."""
+    low = model_id.lower()
+    return bool(re.search(r"(?:^|[-_/])(e2b|e4b|31b)(?:$|[-_/.])", low))
 
 
 def build_hf_grpo_commands(
@@ -137,14 +169,28 @@ def build_hf_grpo_commands(
     timeout: str = "3h",
     use_whitecircle: bool = False,
     code_prefix: str = DEFAULT_CODE_PREFIX,
+    trainer_flavor: str = "h200x2",
+    moe_model: bool = True,
 ) -> tuple[list[str], list[str]]:
     """Build exact ``hf jobs run`` CLI argv lists for ``(vllm_server_cmd, trainer_cmd)``.
 
     Both containers mount ONLY the remote HF Bucket (``hf://buckets/<bucket>``) — zero local bind mounts.
     """
-    prefix = code_prefix.strip("/")
-    code_root = f"/outputs/{prefix}"
+    if trainer_flavor not in ("h200", "h200x2"):
+        raise ValueError(f"Unsupported trainer_flavor {trainer_flavor!r}; expected 'h200' or 'h200x2'.")
+    safe_bucket = _validate_repo_or_bucket_id(bucket, flag_name="--bucket")
+    safe_out = _validate_safe_relpath(output_subdir, flag_name="--output-subdir")
+    safe_prefix = _validate_safe_relpath(code_prefix, flag_name="--code-prefix")
+    safe_cfg = _validate_safe_relpath(config_relpath, flag_name="--config")
+    safe_model = model.strip()
+    if not safe_model or any(ch.isspace() for ch in safe_model):
+        raise ValueError(f"Invalid --model {model!r}; must be non-empty without whitespace.")
+    safe_hub = _validate_repo_or_bucket_id(hub_model_id, flag_name="--hub-model-id") if hub_model_id.strip() else ""
+
+    code_root = f"/outputs/{safe_prefix}"
     chat_template_in_bucket = f"{code_root}/jinja-templates/gemma4/gemma4-reasoning-effort.jinja"
+    nproc = 1 if trainer_flavor == "h200" else 2
+    ray_cpus = 16 if trainer_flavor == "h200" else 32
 
     vllm_cmd = [
         hf_cli,
@@ -170,40 +216,44 @@ def build_hf_grpo_commands(
         "--secrets",
         "HF_TOKEN",
         "-v",
-        f"hf://buckets/{bucket}:/outputs:ro",
+        f"hf://buckets/{safe_bucket}:/outputs:ro",
         VLLM_IMAGE,
         "--",
         "vllm",
         "serve",
-        model,
+        safe_model,
         "--port",
         "8000",
         "--dtype",
         "auto",
-        "--moe-backend",
-        "triton",
-        "--gpu-memory-utilization",
-        "0.85",
-        "--max-model-len",
-        "36864",
-        "--weight-transfer-config",
-        '{"backend":"nccl"}',
-        "--return-tokens-as-token-ids",
-        "--logprobs-mode",
-        "processed_logprobs",
-        "--enable-prefix-caching",
-        "--enable-auto-tool-choice",
-        "--tool-call-parser",
-        "gemma4",
-        "--reasoning-parser",
-        "gemma4",
-        "--chat-template",
-        chat_template_in_bucket,
     ]
+    if moe_model:
+        vllm_cmd.extend(["--moe-backend", "triton"])
+    vllm_cmd.extend(
+        [
+            "--gpu-memory-utilization",
+            "0.85",
+            "--max-model-len",
+            "36864",
+            "--weight-transfer-config",
+            '{"backend":"nccl"}',
+            "--return-tokens-as-token-ids",
+            "--logprobs-mode",
+            "processed_logprobs",
+            "--enable-prefix-caching",
+            "--enable-auto-tool-choice",
+            "--tool-call-parser",
+            "gemma4",
+            "--reasoning-parser",
+            "gemma4",
+            "--chat-template",
+            chat_template_in_bucket,
+        ]
+    )
 
     hub_flags = ""
-    if hub_model_id.strip():
-        hub_flags = f" \\\n  --push_to_hub=true \\\n  --hub_model_id={hub_model_id.strip()}"
+    if safe_hub:
+        hub_flags = f" \\\n  --push_to_hub=true \\\n  --hub_model_id={shlex.quote(safe_hub)}"
 
     require_wc_literal = "True" if use_whitecircle else "False"
     wc_install_step = (
@@ -211,13 +261,18 @@ def build_hf_grpo_commands(
         if use_whitecircle
         else ""
     )
+    q_code_root = shlex.quote(code_root)
+    q_cfg_path = shlex.quote(f"{code_root}/{safe_cfg}")
+    q_model = shlex.quote(safe_model)
+    q_launcher = shlex.quote(f"{code_root}/projects/clinician_agent/scripts/launch_env_grpo.py")
+    q_output_dir = shlex.quote(f"/outputs/checkpoints/{safe_out}")
     trainer_script = f"""set -euo pipefail
-export PYTHONPATH="{code_root}:/workspace:${{PYTHONPATH:-}}"
+export PYTHONPATH={q_code_root}":/workspace:${{PYTHONPATH:-}}"
 export VLLM_URL="http://${{HF_NETWORK_GROUP_PREFIX:-}}vllm:8000"
-export OPENCLINICIAN_CFG="{code_root}/{config_relpath}"
-export OPENCLINICIAN_MODEL="{model}"
-{wc_install_step}echo "[trainer] Starting shared local Ray head (32 CPUs, 2GB object store)..."
-ray start --head --num-cpus=32 --object-store-memory=2147483648 --include-dashboard=false
+export OPENCLINICIAN_CFG={q_cfg_path}
+export OPENCLINICIAN_MODEL={q_model}
+{wc_install_step}echo "[trainer] Starting shared local Ray head ({ray_cpus} CPUs, 2GB object store)..."
+ray start --head --num-cpus={ray_cpus} --object-store-memory=2147483648 --include-dashboard=false
 echo "[trainer] Waiting for vLLM server at ${{VLLM_URL}}/health ..."
 READY=0
 for i in $(seq 1 300); do
@@ -233,9 +288,9 @@ if [ "$READY" -ne 1 ]; then
   exit 1
 fi
 python3 -c "import os; from projects.clinician_agent.scripts.hf_jobs_grpo import patch_grpo_yaml_file; patch_grpo_yaml_file(os.environ['OPENCLINICIAN_CFG'], '/tmp/grpo_hf.yaml', vllm_url=os.environ['VLLM_URL'], model_id=os.environ['OPENCLINICIAN_MODEL'], require_whitecircle_configured={require_wc_literal}); print('Patched /tmp/grpo_hf.yaml ->', os.environ['VLLM_URL'], flush=True)"
-torchrun --nproc_per_node=2 {code_root}/projects/clinician_agent/scripts/launch_env_grpo.py \\
+torchrun --nproc_per_node={nproc} {q_launcher} \\
   /tmp/grpo_hf.yaml \\
-  --output_dir=/outputs/checkpoints/{output_subdir}{hub_flags} \\
+  --output_dir={q_output_dir}{hub_flags} \\
   --report_to=none
 """
 
@@ -247,7 +302,7 @@ torchrun --nproc_per_node=2 {code_root}/projects/clinician_agent/scripts/launch_
         "--name",
         f"{network_group}-trainer",
         "--flavor",
-        "h200x2",
+        trainer_flavor,
         "--timeout",
         timeout,
         "--network-group",
@@ -273,7 +328,7 @@ torchrun --nproc_per_node=2 {code_root}/projects/clinician_agent/scripts/launch_
     trainer_cmd.extend(
         [
             "-v",
-            f"hf://buckets/{bucket}:/outputs",
+            f"hf://buckets/{safe_bucket}:/outputs",
             TRAIN_IMAGE,
             "--",
             "bash",
@@ -303,6 +358,13 @@ def main() -> int:
     parser.add_argument("--output-subdir", default="env-grpo-gemma4-26b-rlzero-lora")
     parser.add_argument("--hub-model-id", default="mehularora2399/openclinician-gemma4-26b-rl-lora")
     parser.add_argument("--timeout", default="3h")
+    parser.add_argument("--trainer-flavor", choices=["h200", "h200x2"], default="h200x2")
+    parser.add_argument(
+        "--architecture",
+        choices=["auto", "moe", "dense"],
+        default="auto",
+        help="Model architecture for vLLM flags ('auto' omits --moe-backend triton for dense E2B/E4B/31B models).",
+    )
     parser.add_argument("--hf-cli", default=shutil.which("hf") or "hf")
     parser.add_argument("--skip-sync", action="store_true")
     parser.add_argument("--trainer-only", action="store_true", help="Attach a new trainer to an already-running vLLM server in the same network group.")
@@ -331,6 +393,13 @@ def main() -> int:
     if not model_id:
         m_model = re.search(r"(?m)^model_name_or_path:\s*(\S+)", cfg_text)
         model_id = m_model.group(1).strip() if m_model else "google/gemma-4-26B-A4B-it"
+
+    if args.architecture == "dense":
+        moe_model = False
+    elif args.architecture == "moe":
+        moe_model = True
+    else:
+        moe_model = not _is_likely_dense_gemma4(model_id)
 
     use_whitecircle = (args.mode == "whitecircle") or bool(
         re.search(r"(?m)^\s*-\s*source:\s*whitecircle\b", cfg_text)
@@ -363,6 +432,8 @@ def main() -> int:
         timeout=args.timeout,
         use_whitecircle=use_whitecircle,
         code_prefix=args.code_prefix,
+        trainer_flavor=args.trainer_flavor,
+        moe_model=moe_model,
     )
     if args.dry_run:
         for sc in sync_cmds:

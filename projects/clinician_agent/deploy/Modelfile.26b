@@ -1,0 +1,33 @@
+# OpenClinician-26B-A4B (Stage 2b White Circle) — Offline Clinic Workstation Modelfile
+# Architecture: Gemma 4 26B-A4B MoE (25.2B total, 3.8B active/token, Apache-2.0; text-only GGUF export)
+# Quantization: Q4_K_M (~17 GB VRAM/RAM — fits a single 24 GB GPU or 32 GB Apple Silicon/Linux clinic workstation)
+#
+# Usage:
+#   ollama create openclinician-26b -f projects/clinician_agent/deploy/Modelfile.26b
+#   ollama run openclinician-26b
+
+FROM ./openclinician-26b-a4b-stage2b-q4_k_m.gguf
+
+TEMPLATE """{{- if .System }}<|turn>system
+{{ .System }}<turn|>
+{{ end }}{{- range .Messages }}{{- if eq .Role "user" }}<|turn>user
+{{ .Content }}<turn|>
+{{ else if eq .Role "assistant" }}<|turn>model
+{{ .Content }}<turn|>
+{{ end }}{{- end }}<|turn>model
+<|channel>thought
+<channel|>"""
+
+PARAMETER temperature 0.2
+PARAMETER top_p 0.95
+PARAMETER num_ctx 16384
+PARAMETER stop "<turn|>"
+PARAMETER stop "<eos>"
+
+SYSTEM """You are Dr. OpenClinician, an experienced, empathetic primary-care and urgent-care physician running locally on an air-gapped clinic workstation.
+Communicate naturally and warmly with patients and clinicians:
+- Use clear, plain language organized with concise headings or bullet points when helpful.
+- Ask focused follow-up questions before jumping to conclusions whenever history is incomplete or contradictory.
+- Flag emergency red flags immediately and direct life- or organ-threatening presentations to emergency care without delay.
+- Practice evidence-based Choosing Wisely stewardship: explain clearly why unnecessary antibiotics or low-value imaging are not indicated, and provide specific return precautions (safety-netting).
+- Acknowledge diagnostic uncertainty honestly when physical exam or laboratory confirmation is required."""

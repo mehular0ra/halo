@@ -19,11 +19,16 @@ Usage:
 
 from __future__ import annotations
 
+import copy
+import hashlib
+import json
 import os
+import re
 import subprocess
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 try:
     import modal
@@ -35,6 +40,9 @@ REPO_ROOT = _HERE.parents[3] if len(_HERE.parents) > 3 else Path("/workspace")
 HALO_HOPPER_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 VLLM_GEMMA4_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
 PLACEHOLDER_DATASET_ID = "your-hf-org/openclinician-sft-v1"
+ALLOWED_GGUF_QUANTS = ("Q4_K_M", "Q4_K_S", "Q5_K_M", "Q6_K", "Q8_0")
+_GGUF_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,120}\.gguf$")
+_BUCKET_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 def validate_dataset_id(dataset_id: str) -> str:
@@ -45,6 +53,172 @@ def validate_dataset_id(dataset_id: str) -> str:
             f"{PLACEHOLDER_DATASET_ID!r})."
         )
     return cleaned
+
+
+def _validate_gguf_filename(name: str) -> str:
+    cleaned = name.strip()
+    if not _GGUF_NAME_RE.match(cleaned) or ".." in cleaned:
+        raise ValueError(
+            f"Invalid GGUF output filename {name!r}; expected [A-Za-z0-9._-]+.gguf without path separators or '..'."
+        )
+    return cleaned
+
+
+def _validate_quant_type(quant_type: str) -> str:
+    cleaned = quant_type.strip().upper()
+    if cleaned not in ALLOWED_GGUF_QUANTS:
+        raise ValueError(f"Unsupported GGUF quant_type {quant_type!r}; expected one of {ALLOWED_GGUF_QUANTS}.")
+    return cleaned
+
+
+def _validate_bucket_id(bucket: str, *, flag_name: str = "--sync-bucket") -> str:
+    cleaned = bucket.strip()
+    parts = cleaned.split("/")
+    if len(parts) != 2 or any(
+        not _BUCKET_SEGMENT_RE.fullmatch(p) or p in (".", "..") or ".." in p for p in parts
+    ):
+        raise ValueError(f"Invalid {flag_name} {bucket!r}; expected 'owner/bucket-name' without traversal.")
+    return cleaned
+
+
+def _validate_bucket_uri(uri: str, *, flag_name: str) -> str:
+    cleaned = uri.strip()
+    if not cleaned.startswith("hf://buckets/") or any(ch.isspace() for ch in cleaned):
+        raise ValueError(f"Invalid {flag_name} {uri!r}; must start with 'hf://buckets/' with no whitespace.")
+    remainder = cleaned[len("hf://buckets/") :].rstrip("/")
+    parts = remainder.split("/")
+    if len(parts) < 2 or any(
+        not _BUCKET_SEGMENT_RE.fullmatch(p) or p in (".", "..") or ".." in p for p in parts
+    ):
+        raise ValueError(
+            f"Invalid {flag_name} {uri!r}; expected 'hf://buckets/owner/bucket[/subpath]' without traversal."
+        )
+    return cleaned
+
+
+def normalize_gemma4_config_for_gguf(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Normalize Halo 1.3.0's transformers-5.24 ``per_layer_config`` back to flat Gemma 4 HF keys for llama.cpp.
+
+    Handles both dict (numeric string keys ``"05"``/``"5"``) and list-indexed forms of ``per_layer_config``,
+    partitions overrides by ``text_config.layer_types`` (``full_attention`` vs ``sliding_attention``), and
+    raises ``ValueError`` instead of silently dropping ambiguous or unsupported per-layer geometry.
+    Does not mutate the input dict.
+    """
+    out = copy.deepcopy(cfg)
+    tc = out.get("text_config")
+    if not isinstance(tc, dict):
+        return out
+    plc = tc.get("per_layer_config")
+    if not plc:
+        tc.pop("per_layer_config", None)
+        return out
+
+    layer_entries: dict[int, dict[str, Any]] = {}
+    if isinstance(plc, dict):
+        for raw_idx, entry in plc.items():
+            if not isinstance(entry, dict):
+                raise ValueError(f"Invalid per_layer_config entry at {raw_idx!r}: expected dict")
+            try:
+                layer_idx = int(str(raw_idx))
+            except ValueError as exc:
+                raise ValueError(f"Non-integer per_layer_config key: {raw_idx!r}") from exc
+            layer_entries[layer_idx] = entry
+    elif isinstance(plc, list):
+        for idx, entry in enumerate(plc):
+            if entry is None:
+                continue
+            if not isinstance(entry, dict):
+                raise ValueError(f"Invalid per_layer_config entry at index {idx}: expected dict or None")
+            if entry:
+                layer_entries[idx] = entry
+    else:
+        raise ValueError(f"Unsupported per_layer_config type: {type(plc).__name__}")
+
+    layer_types = tc.get("layer_types")
+    full_entries: list[dict[str, Any]] = []
+    sliding_entries: list[dict[str, Any]] = []
+    if isinstance(layer_types, list) and layer_types:
+        for idx, entry in sorted(layer_entries.items()):
+            if idx < 0 or idx >= len(layer_types):
+                raise ValueError(f"per_layer_config index {idx} out of range for layer_types (len={len(layer_types)})")
+            ltype = str(layer_types[idx])
+            if ltype == "full_attention":
+                full_entries.append(entry)
+            elif ltype == "sliding_attention":
+                sliding_entries.append(entry)
+            else:
+                raise ValueError(f"Unsupported layer_type {ltype!r} at per_layer_config index {idx}")
+    else:
+        full_entries = list(layer_entries.values())
+
+    def _single_int(entries: list[dict[str, Any]], key: str, label: str) -> int | None:
+        vals = {int(e[key]) for e in entries if e.get(key) is not None}
+        if len(vals) > 1:
+            raise ValueError(f"Ambiguous per_layer_config {label} values for {key!r}: {sorted(vals)}")
+        return next(iter(vals)) if vals else None
+
+    sliding_hd = _single_int(sliding_entries, "head_dim", "sliding_attention")
+    sliding_kv = _single_int(sliding_entries, "num_key_value_heads", "sliding_attention")
+    if tc.get("head_dim") is None and sliding_hd is not None:
+        tc["head_dim"] = sliding_hd
+    if tc.get("num_key_value_heads") is None and sliding_kv is not None:
+        tc["num_key_value_heads"] = sliding_kv
+
+    full_hd = _single_int(full_entries, "head_dim", "full_attention")
+    full_kv = _single_int(full_entries, "num_key_value_heads", "full_attention")
+    if full_hd is not None:
+        if tc.get("global_head_dim") is not None and int(tc["global_head_dim"]) != full_hd:
+            raise ValueError(
+                f"Conflicting global_head_dim ({tc['global_head_dim']}) vs per_layer_config ({full_hd})"
+            )
+        tc["global_head_dim"] = full_hd
+    if full_kv is not None:
+        base_kv = tc.get("num_key_value_heads")
+        expected_global_kv = full_kv if full_kv != base_kv else None
+        if tc.get("num_global_key_value_heads") is not None and int(tc["num_global_key_value_heads"]) != full_kv:
+            raise ValueError(
+                f"Conflicting num_global_key_value_heads ({tc['num_global_key_value_heads']}) vs per_layer_config ({full_kv})"
+            )
+        tc["num_global_key_value_heads"] = expected_global_kv
+
+    # Guard against silently dropping unexpected per-layer MLP overrides (e.g. non-uniform intermediate_size).
+    base_inter = tc.get("intermediate_size")
+    for idx, entry in sorted(layer_entries.items()):
+        extra_keys = set(entry.keys()) - {"head_dim", "num_key_value_heads", "intermediate_size"}
+        if extra_keys:
+            raise ValueError(f"Unsupported per_layer_config keys at layer {idx}: {sorted(extra_keys)}")
+        if "intermediate_size" in entry and entry["intermediate_size"] is not None:
+            isize = int(entry["intermediate_size"])
+            double_ok = bool(tc.get("use_double_wide_mlp")) and base_inter is not None and isize == 2 * int(base_inter)
+            if base_inter is None or (isize != int(base_inter) and not double_ok):
+                raise ValueError(
+                    f"Cannot flatten non-uniform per_layer_config intermediate_size={isize} at layer {idx} "
+                    f"(base={base_inter}, use_double_wide_mlp={tc.get('use_double_wide_mlp')})"
+                )
+
+    tc.pop("per_layer_config", None)
+    return out
+
+
+def _detect_model_is_moe(model: str) -> bool:
+    """Detect whether a local or HF Hub Gemma 4 checkpoint uses MoE routing from its ``config.json``."""
+    model_path = Path(model)
+    cfg_path = model_path / "config.json"
+    if cfg_path.is_file():
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    elif model.startswith(("/", ".", "~")) or model_path.exists():
+        raise FileNotFoundError(f"Local model path is missing config.json: {cfg_path}")
+    else:
+        from huggingface_hub import hf_hub_download
+
+        downloaded = hf_hub_download(repo_id=model, filename="config.json")
+        cfg = json.loads(Path(downloaded).read_text(encoding="utf-8"))
+    tc = cfg.get("text_config", cfg) if isinstance(cfg, dict) else {}
+    if not isinstance(tc, dict):
+        return False
+    if tc.get("enable_moe_block") is False:
+        return False
+    return bool(tc.get("enable_moe_block")) or int(tc.get("num_experts") or 0) > 1
 
 
 def build_merge_command(adapter_path: Path, out_path: Path, *, streaming: bool = False) -> list[str]:
@@ -188,6 +362,20 @@ if modal is not None:
         )
     )
 
+    gguf_image = (
+        modal.Image.debian_slim(python_version="3.12")
+        .apt_install("git", "cmake", "build-essential", "libgomp1")
+        .run_commands(
+            "git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /opt/llama.cpp",
+            "cmake -S /opt/llama.cpp -B /opt/llama.cpp/build -DGGML_NATIVE=OFF -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF -DCMAKE_BUILD_TYPE=Release",
+            "cmake --build /opt/llama.cpp/build --target llama-quantize llama-cli -j $(nproc)",
+            "pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch",
+            "pip install --no-cache-dir /opt/llama.cpp/gguf-py numpy safetensors sentencepiece 'transformers>=5.0.0' protobuf tiktoken 'huggingface_hub>=1.8.0'",
+            "hf buckets cp --help >/dev/null",
+        )
+        .env({"HF_HOME": "/mnt/halo/hf"})
+    )
+
     volume = modal.Volume.from_name("openclinician-halo-runs", create_if_missing=True, version=2)
 
     @app.function(
@@ -264,6 +452,7 @@ if modal is not None:
         streaming: bool = False,
         hub_model_id: str = "",
         private_hub: bool = True,
+        bucket_sync_uri: str = "",
     ) -> str:
         """Merge a PEFT LoRA adapter using Halo 1.3.0's official ``merge_peft_adapters.py``.
 
@@ -272,16 +461,6 @@ if modal is not None:
         (``adapter_bucket_uri``), keeping Gemma 4's multimodal processor, ``generation_config.json``,
         persistent buffers, and adapter-key verification intact.
         """
-        os.chdir("/workspace")
-        for subdir in ("hf", "hf/datasets", "tmp", "checkpoints", "artifacts"):
-            (Path("/mnt/halo") / subdir).mkdir(parents=True, exist_ok=True)
-        out_path = _resolve_volume_subpath(
-            Path("/mnt/halo/checkpoints"),
-            output_subdir,
-            flag_name="--output-subdir",
-        )
-        out_path.mkdir(parents=True, exist_ok=True)
-
         provided_sources = [
             name
             for name, val in (
@@ -296,29 +475,55 @@ if modal is not None:
                 "Provide exactly one of --adapter-subdir (volume path), --adapter-repo-id (HF Hub repo), "
                 f"or --adapter-bucket-uri (hf://buckets/... URI); got {provided_sources}."
             )
+        safe_sync_uri = (
+            _validate_bucket_uri(bucket_sync_uri, flag_name="--bucket-sync-uri") if bucket_sync_uri.strip() else ""
+        )
+        safe_adapter_bucket_uri = (
+            _validate_bucket_uri(adapter_bucket_uri, flag_name="--adapter-bucket-uri")
+            if adapter_bucket_uri.strip()
+            else ""
+        )
+        safe_sub = adapter_subfolder.strip().strip("/")
+        if safe_sub:
+            if any(ch in safe_sub for ch in ("*", "?", "[", "]")):
+                raise ValueError(f"Glob metacharacters not allowed in --adapter-subfolder: {adapter_subfolder!r}")
+            # Fail fast on traversal before creating volume dirs or downloading.
+            _resolve_volume_subpath(Path("/tmp/oc_sub_check"), safe_sub, flag_name="--adapter-subfolder")
+
+        os.chdir("/workspace")
+        for subdir in ("hf", "hf/datasets", "tmp", "checkpoints", "artifacts"):
+            (Path("/mnt/halo") / subdir).mkdir(parents=True, exist_ok=True)
+        out_path = _resolve_volume_subpath(
+            Path("/mnt/halo/checkpoints"),
+            output_subdir,
+            flag_name="--output-subdir",
+        )
+        out_path.mkdir(parents=True, exist_ok=True)
 
         with tempfile.TemporaryDirectory(prefix="oc_adapter_") as tmp_dir:
             tmp_path = Path(tmp_dir)
-            if adapter_bucket_uri.strip():
-                uri = adapter_bucket_uri.strip()
+            if safe_adapter_bucket_uri:
                 sync_rc = subprocess.run(
-                    ["hf", "buckets", "sync", uri, str(tmp_path)],
+                    ["hf", "buckets", "sync", safe_adapter_bucket_uri, str(tmp_path)],
                     check=False,
                 ).returncode
                 if sync_rc != 0:
-                    raise RuntimeError(f"hf buckets sync failed ({sync_rc}) for {uri}")
+                    raise RuntimeError(f"hf buckets sync failed ({sync_rc}) for {safe_adapter_bucket_uri}")
                 adapter_path = tmp_path
             elif adapter_repo_id.strip():
                 from huggingface_hub import snapshot_download
 
-                sub = adapter_subfolder.strip().strip("/")
-                allow_patterns = [f"{sub}/*"] if sub else None
+                allow_patterns = [f"{safe_sub}/*"] if safe_sub else None
                 snapshot_download(
                     repo_id=adapter_repo_id.strip(),
                     local_dir=str(tmp_path),
                     allow_patterns=allow_patterns,
                 )
-                adapter_path = tmp_path / sub if sub else tmp_path
+                adapter_path = (
+                    _resolve_volume_subpath(tmp_path, safe_sub, flag_name="--adapter-subfolder")
+                    if safe_sub
+                    else tmp_path
+                )
                 if not adapter_path.exists():
                     raise FileNotFoundError(f"Adapter subfolder not found after download: {adapter_path}")
             else:
@@ -342,22 +547,28 @@ if modal is not None:
             api = HfApi()
             api.create_repo(repo_id=hub_model_id, repo_type="model", private=private_hub, exist_ok=True)
             api.upload_folder(folder_path=str(out_path), repo_id=hub_model_id, repo_type="model")
+        if safe_sync_uri:
+            sync_rc = subprocess.run(["hf", "buckets", "sync", str(out_path), safe_sync_uri], check=False).returncode
+            if sync_rc != 0:
+                raise RuntimeError(f"hf buckets sync failed ({sync_rc}) for {safe_sync_uri}")
         return str(out_path)
 
     def _start_gemma4_vllm_server(model: str) -> subprocess.Popen[bytes]:
         vllm_env = dict(os.environ)
         vllm_env["VLLM_ENFORCE_STRICT_TOOL_CALLING"] = "0"
-        return subprocess.Popen(
+        cmd = [
+            "vllm",
+            "serve",
+            model,
+            "--port",
+            "8000",
+            "--dtype",
+            "auto",
+        ]
+        if _detect_model_is_moe(model):
+            cmd.extend(["--moe-backend", "triton"])
+        cmd.extend(
             [
-                "vllm",
-                "serve",
-                model,
-                "--port",
-                "8000",
-                "--dtype",
-                "auto",
-                "--moe-backend",
-                "triton",
                 "--enable-prefix-caching",
                 "--enable-auto-tool-choice",
                 "--tool-call-parser",
@@ -370,9 +581,9 @@ if modal is not None:
                 "36864",
                 "--gpu-memory-utilization",
                 "0.85",
-            ],
-            env=vllm_env,
+            ]
         )
+        return subprocess.Popen(cmd, env=vllm_env)
 
     def _wait_vllm_ready(server: subprocess.Popen[bytes], *, timeout_s: int = 600) -> None:
         import urllib.request
@@ -757,5 +968,227 @@ if modal is not None:
             },
             indent=2,
         )
+
+    @app.function(
+        image=gguf_image,
+        cpu=16.0,
+        memory=65536,
+        ephemeral_disk=180 * 1024,
+        volumes={"/mnt/halo": volume},
+        secrets=[modal.Secret.from_name("huggingface-secret")],
+        timeout=2 * 3600,
+    )
+    def export_gguf_q4(
+        checkpoint_subdir: str,
+        output_name: str,
+        quant_type: str = "Q4_K_M",
+        sync_bucket: str = "mehularora2399/openclinician-halo-runs",
+        run_smoke_test: bool = True,
+    ) -> str:
+        """Convert a merged BF16 Gemma 4 checkpoint on the Modal Volume to quantized GGUF + run offline llama-cli smoke test."""
+        import shutil
+
+        safe_quant = _validate_quant_type(quant_type)
+        safe_name = _validate_gguf_filename(output_name)
+        bucket_clean = _validate_bucket_id(sync_bucket, flag_name="--sync-bucket") if sync_bucket.strip() else ""
+
+        ckpt_path = _resolve_volume_subpath(
+            Path("/mnt/halo/checkpoints"),
+            checkpoint_subdir,
+            flag_name="--checkpoint-subdir",
+        )
+        if not ckpt_path.is_dir():
+            raise FileNotFoundError(f"Merged checkpoint directory not found: {ckpt_path}")
+        cfg_file = ckpt_path / "config.json"
+        if not cfg_file.is_file():
+            raise FileNotFoundError(f"Checkpoint missing config.json: {ckpt_path}")
+        if not any(ckpt_path.glob("*.safetensors")):
+            raise FileNotFoundError(f"Checkpoint missing .safetensors shards: {ckpt_path}")
+
+        gguf_dir = Path("/mnt/halo/gguf")
+        gguf_dir.mkdir(parents=True, exist_ok=True)
+        out_gguf = _resolve_volume_subpath(gguf_dir, safe_name, flag_name="--output-name")
+        smoke_json = gguf_dir / f"{out_gguf.stem}_smoke.json"
+
+        t0 = time.monotonic()
+        llama_commit = subprocess.check_output(
+            ["git", "-C", "/opt/llama.cpp", "rev-parse", "--short", "HEAD"],
+            text=True,
+        ).strip()
+
+        with tempfile.TemporaryDirectory(prefix="oc_gguf_stage_") as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            stage_dir = tmp_path / "hf_staged"
+            stage_dir.mkdir(parents=True, exist_ok=True)
+            for item in ckpt_path.iterdir():
+                if item.name == "config.json":
+                    continue
+                (stage_dir / item.name).symlink_to(item)
+            raw_cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
+            norm_cfg = normalize_gemma4_config_for_gguf(raw_cfg)
+            (stage_dir / "config.json").write_text(json.dumps(norm_cfg, indent=2), encoding="utf-8")
+
+            bf16_gguf = tmp_path / "intermediate_bf16.gguf"
+            tmp_gguf = tmp_path / safe_name
+            try:
+                conv_cmd = [
+                    "python3",
+                    "/opt/llama.cpp/convert_hf_to_gguf.py",
+                    str(stage_dir),
+                    "--outfile",
+                    str(bf16_gguf),
+                    "--outtype",
+                    "bf16",
+                ]
+                rc_conv = subprocess.run(conv_cmd, check=False).returncode
+                if rc_conv != 0 or not bf16_gguf.is_file():
+                    raise RuntimeError(f"convert_hf_to_gguf.py failed (rc={rc_conv}) for {checkpoint_subdir}")
+
+                quant_cmd = [
+                    "/opt/llama.cpp/build/bin/llama-quantize",
+                    str(bf16_gguf),
+                    str(tmp_gguf),
+                    safe_quant,
+                    "16",
+                ]
+                rc_quant = subprocess.run(quant_cmd, check=False).returncode
+                if rc_quant != 0 or not tmp_gguf.is_file():
+                    raise RuntimeError(f"llama-quantize {safe_quant} failed (rc={rc_quant}) for {checkpoint_subdir}")
+            finally:
+                if bf16_gguf.exists():
+                    bf16_gguf.unlink()
+
+            size_bytes = tmp_gguf.stat().st_size
+            hasher = hashlib.sha256()
+            with tmp_gguf.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(8 * 1024 * 1024), b""):
+                    hasher.update(chunk)
+            sha256_hex = hasher.hexdigest()
+
+            smoke_report: dict[str, Any] = {
+                "checkpoint_subdir": checkpoint_subdir,
+                "gguf_file": out_gguf.name,
+                "quant_type": safe_quant,
+                "llama_cpp_commit": llama_commit,
+                "size_bytes": size_bytes,
+                "size_gib": round(size_bytes / (1024**3), 3),
+                "sha256": sha256_hex,
+                "conversion_elapsed_seconds": round(time.monotonic() - t0, 2),
+            }
+
+            if run_smoke_test:
+                cli_bin = "/opt/llama.cpp/build/bin/llama-cli"
+                help_res = subprocess.run(
+                    [cli_bin, "--help"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                help_text = f"{help_res.stdout}\n{help_res.stderr}"
+                smoke_prompt = (
+                    "A 62-year-old patient calls a rural clinic reporting sudden, painless complete vision loss "
+                    "in the right eye that started 20 minutes ago. Give concise urgent triage guidance in 3 bullet points."
+                )
+                cli_cmd = [
+                    cli_bin,
+                    "-m",
+                    str(tmp_gguf),
+                    "-p",
+                    smoke_prompt,
+                    "-n",
+                    "384",
+                    "--temp",
+                    "0.0",
+                    "-s",
+                    "42",
+                    "-t",
+                    "16",
+                    "-c",
+                    "2048",
+                ]
+                if "--no-display-prompt" in help_text:
+                    cli_cmd.append("--no-display-prompt")
+                if "--single-turn" in help_text:
+                    cli_cmd.append("--single-turn")
+                elif "-no-cnv" in help_text or "--no-conversation" in help_text:
+                    cli_cmd.append("-no-cnv")
+
+                t_smoke = time.monotonic()
+                smoke_res = subprocess.run(
+                    cli_cmd,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=600,
+                    check=False,
+                )
+                smoke_elapsed = round(time.monotonic() - t_smoke, 2)
+                combined_perf = f"{smoke_res.stderr}\n{smoke_res.stdout}"
+                m_prompt = re.search(
+                    r"prompt eval time\s*=.*?([0-9]+(?:\.[0-9]+)?)\s*tokens per second",
+                    combined_perf,
+                )
+                m_eval = re.search(
+                    r"(?<!prompt )eval time\s*=.*?([0-9]+(?:\.[0-9]+)?)\s*tokens per second",
+                    combined_perf,
+                )
+                if not m_eval:
+                    m_eval = re.search(
+                        r"Generation:\s*([0-9]+(?:\.[0-9]+)?)\s*t/s",
+                        combined_perf,
+                    )
+                if not m_prompt:
+                    m_prompt = re.search(
+                        r"Prompt:\s*([0-9]+(?:\.[0-9]+)?)\s*t/s",
+                        combined_perf,
+                    )
+                raw_out = smoke_res.stdout.strip()
+                generated_only = raw_out[len(smoke_prompt) :].strip() if raw_out.startswith(smoke_prompt) else raw_out
+                smoke_report["smoke_test"] = {
+                    "returncode": smoke_res.returncode,
+                    "elapsed_seconds": smoke_elapsed,
+                    "prompt_tok_per_s": float(m_prompt.group(1)) if m_prompt else None,
+                    "gen_tok_per_s": float(m_eval.group(1)) if m_eval else None,
+                    "output_text": generated_only[:2000],
+                    "stderr_tail": smoke_res.stderr.strip()[-1000:],
+                }
+                if smoke_res.returncode != 0 or len(generated_only) < 20:
+                    raise RuntimeError(
+                        f"Offline llama-cli smoke test failed (rc={smoke_res.returncode}, "
+                        f"gen_len={len(generated_only)}): {smoke_res.stderr[-500:]}"
+                    )
+
+            if bucket_clean:
+                smoke_report["bucket_gguf_uri"] = f"hf://buckets/{bucket_clean}/gguf/{out_gguf.name}"
+                smoke_report["bucket_smoke_uri"] = f"hf://buckets/{bucket_clean}/gguf/{smoke_json.name}"
+
+            # Atomically publish verified GGUF and smoke report onto the shared Modal Volume.
+            vol_tmp_gguf = gguf_dir / f".{out_gguf.name}.{os.getpid()}.tmp"
+            vol_tmp_json = gguf_dir / f".{smoke_json.name}.{os.getpid()}.tmp"
+            try:
+                shutil.copy2(tmp_gguf, vol_tmp_gguf)
+                os.replace(vol_tmp_gguf, out_gguf)
+                vol_tmp_json.write_text(json.dumps(smoke_report, indent=2), encoding="utf-8")
+                os.replace(vol_tmp_json, smoke_json)
+            finally:
+                for leftover in (vol_tmp_gguf, vol_tmp_json):
+                    if leftover.exists():
+                        leftover.unlink()
+
+        volume.commit()
+
+        if bucket_clean:
+            for local_file, remote_uri in (
+                (out_gguf, smoke_report["bucket_gguf_uri"]),
+                (smoke_json, smoke_report["bucket_smoke_uri"]),
+            ):
+                rc_cp = subprocess.run(
+                    ["hf", "buckets", "cp", str(local_file), remote_uri],
+                    check=False,
+                ).returncode
+                if rc_cp != 0:
+                    raise RuntimeError(f"hf buckets cp failed (rc={rc_cp}) for {remote_uri}")
+
+        return json.dumps(smoke_report, indent=2)
 
 
