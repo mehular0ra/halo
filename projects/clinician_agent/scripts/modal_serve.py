@@ -2,6 +2,7 @@
 
 Deploys our merged Gemma 4 26B-A4B OpenClinician checkpoint on Modal (`1x H200`, scales to zero
 after 5 minutes idle via `scaledown_window=300`) behind a thin FastAPI ASGI app exposing:
+  - ``GET  /``                : service status, active model metadata & endpoint index
   - ``GET  /health``          : readiness & active model metadata
   - ``GET  /api/cases``       : sanitized held-out telemedicine scenarios (no ground-truth leakage)
   - ``POST /api/run-demo-case``: live multi-turn tool-calling encounter via ``ClinicianEncounterSession``
@@ -117,7 +118,10 @@ def validate_chat_payload(payload: dict[str, Any]) -> tuple[list[dict[str, str]]
         role = str(msg.get("role", "")).strip()
         if role not in ("user", "assistant"):
             raise ValueError(f"messages[{idx}].role must be 'user' or 'assistant', got {role!r}.")
-        content = str(msg.get("content", "")).strip()
+        raw_content = msg.get("content")
+        if not isinstance(raw_content, str):
+            raise ValueError(f"messages[{idx}].content must be a string.")
+        content = raw_content.strip()
         if not content:
             raise ValueError(f"messages[{idx}].content must be non-empty.")
         if len(content) > MAX_MESSAGE_CHARS:
@@ -135,8 +139,8 @@ def validate_chat_payload(payload: dict[str, Any]) -> tuple[list[dict[str, str]]
         raise ValueError(f"temperature must be in [0.0, 1.0], got {temperature}")
 
     raw_max = payload.get("max_tokens", 1536)
-    if isinstance(raw_max, bool):
-        raise ValueError(f"Invalid max_tokens (bool not allowed): {raw_max!r}")
+    if isinstance(raw_max, (bool, float)):
+        raise ValueError(f"Invalid max_tokens (must be an integer): {raw_max!r}")
     try:
         max_tokens = int(raw_max)
     except (TypeError, ValueError) as exc:
@@ -362,6 +366,17 @@ if modal is not None:
             catalog = build_sanitized_demo_catalog(encounters)
             model_id = self.model_id
 
+            @api.get("/")
+            def root() -> dict[str, Any]:
+                return {
+                    "service": "OpenClinician Gemma 4 26B Telemedicine API",
+                    "status": "ok",
+                    "model": model_id,
+                    "cases_loaded": len(catalog),
+                    "endpoints": ["/health", "/api/cases", "/api/run-demo-case", "/api/chat"],
+                    "showcase_url": "https://huggingface.co/spaces/mehularora2399/openclinician",
+                }
+
             @api.get("/health")
             def health() -> dict[str, Any]:
                 return {"status": "ok", "model": model_id, "cases_loaded": len(catalog)}
@@ -399,7 +414,7 @@ if modal is not None:
                 client = OpenAICompatibleClient(
                     "http://127.0.0.1:8000/v1",
                     model_id,
-                    thinking_token_budget=1536,
+                    thinking_token_budget=min(768, max_tokens // 2),
                 )
                 resp = client.chat(
                     [{"role": "system", "content": system_prompt}, *cleaned],

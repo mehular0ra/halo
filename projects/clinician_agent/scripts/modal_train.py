@@ -76,13 +76,16 @@ def _subprocess_env_with_workspace() -> dict[str, str]:
 
 
 def _resolve_volume_subpath(root: Path, relpath: str, *, flag_name: str) -> Path:
-    cleaned = relpath.strip().lstrip("/")
-    if not cleaned or ".." in Path(cleaned).parts:
+    raw = relpath.strip()
+    if not raw or raw.startswith("/") or Path(raw).is_absolute():
         raise ValueError(f"Invalid relative volume path for {flag_name}: {relpath!r}")
-    resolved = (root / cleaned).resolve()
+    rel = Path(raw)
+    if ".." in rel.parts:
+        raise ValueError(f"Path traversal not allowed for {flag_name}: {relpath!r}")
+    resolved = (root / rel).resolve()
     root_resolved = root.resolve()
-    if resolved != root_resolved and root_resolved not in resolved.parents:
-        raise ValueError(f"Path escapes {root_resolved} for {flag_name}: {relpath!r}")
+    if root_resolved not in resolved.parents:
+        raise ValueError(f"Path must resolve strictly inside {root_resolved} for {flag_name}: {relpath!r}")
     return resolved
 
 
@@ -205,7 +208,13 @@ if modal is not None:
 
         os.chdir("/workspace")
         cfg_path = Path("/workspace/projects/clinician_agent/configs/sft_gemma4_26b_lora.yaml")
-        out_dir = f"/mnt/halo/checkpoints/{output_subdir}"
+        out_dir = str(
+            _resolve_volume_subpath(
+                Path("/mnt/halo/checkpoints"),
+                output_subdir,
+                flag_name="--output-subdir",
+            )
+        )
 
         # Override YAML dataset via a temporary copy because Halo disallows CLI dataset overrides.
         import re
@@ -266,7 +275,11 @@ if modal is not None:
         os.chdir("/workspace")
         for subdir in ("hf", "hf/datasets", "tmp", "checkpoints", "artifacts"):
             (Path("/mnt/halo") / subdir).mkdir(parents=True, exist_ok=True)
-        out_path = Path("/mnt/halo/checkpoints") / output_subdir
+        out_path = _resolve_volume_subpath(
+            Path("/mnt/halo/checkpoints"),
+            output_subdir,
+            flag_name="--output-subdir",
+        )
         out_path.mkdir(parents=True, exist_ok=True)
 
         provided_sources = [
@@ -309,7 +322,11 @@ if modal is not None:
                 if not adapter_path.exists():
                     raise FileNotFoundError(f"Adapter subfolder not found after download: {adapter_path}")
             else:
-                adapter_path = Path("/mnt/halo/checkpoints") / adapter_subdir.strip()
+                adapter_path = _resolve_volume_subpath(
+                    Path("/mnt/halo/checkpoints"),
+                    adapter_subdir,
+                    flag_name="--adapter-subdir",
+                )
                 if not adapter_path.exists():
                     raise FileNotFoundError(f"LoRA adapter directory not found on volume: {adapter_path}")
 
@@ -396,43 +413,66 @@ if modal is not None:
         concurrency: int = 64,
         max_tokens: int = 4608,
         thinking_token_budget: int = 3072,
+        eval_jsonl_relpath: str = "",
         output_subdir: str = "eval-base",
     ) -> str:
+        valid_suites = ("openclinician", "core", "companion", "all-token-free", "medcalc")
+        if suite not in valid_suites:
+            raise ValueError(f"Unsupported suite {suite!r}; expected one of {valid_suites}")
+        if eval_jsonl_relpath.strip() and suite not in ("openclinician", "core", "all-token-free"):
+            raise ValueError(
+                f"--eval-jsonl-relpath is only consumed by openclinician/core/all-token-free suites, got suite={suite!r}"
+            )
         os.chdir("/workspace")
         for subdir in ("hf", "hf/datasets", "tmp", "checkpoints", "artifacts"):
             (Path("/mnt/halo") / subdir).mkdir(parents=True, exist_ok=True)
-        out_dir = Path(f"/mnt/halo/artifacts/{output_subdir}")
+        out_dir = _resolve_volume_subpath(
+            Path("/mnt/halo/artifacts"),
+            output_subdir,
+            flag_name="--output-subdir",
+        )
         out_dir.mkdir(parents=True, exist_ok=True)
+
+        cmd = [
+            "python3",
+            "-m",
+            "projects.clinician_agent.eval.run_eval",
+            "--backend",
+            "openai",
+            "--suite",
+            suite,
+            "--base-url",
+            "http://127.0.0.1:8000/v1",
+            "--model",
+            model,
+            "--seeds",
+            seeds,
+            "--temperature",
+            str(temperature),
+            "--max-tokens",
+            str(max_tokens),
+            "--thinking-token-budget",
+            str(thinking_token_budget),
+            "--concurrency",
+            str(concurrency),
+            "--output-dir",
+            str(out_dir),
+        ]
+        if eval_jsonl_relpath.strip():
+            eval_path = _resolve_volume_subpath(
+                Path("/mnt/halo"),
+                eval_jsonl_relpath,
+                flag_name="--eval-jsonl-relpath",
+            )
+            if not eval_path.is_file():
+                raise FileNotFoundError(f"Eval JSONL not found on Modal volume: {eval_path}")
+            cmd.extend(["--eval-jsonl", str(eval_path)])
 
         server = _start_gemma4_vllm_server(model)
         try:
             _wait_vllm_ready(server, timeout_s=600)
             rc = subprocess.run(
-                [
-                    "python3",
-                    "-m",
-                    "projects.clinician_agent.eval.run_eval",
-                    "--backend",
-                    "openai",
-                    "--suite",
-                    suite,
-                    "--base-url",
-                    "http://127.0.0.1:8000/v1",
-                    "--model",
-                    model,
-                    "--seeds",
-                    seeds,
-                    "--temperature",
-                    str(temperature),
-                    "--max-tokens",
-                    str(max_tokens),
-                    "--thinking-token-budget",
-                    str(thinking_token_budget),
-                    "--concurrency",
-                    str(concurrency),
-                    "--output-dir",
-                    str(out_dir),
-                ],
+                cmd,
                 env=_subprocess_env_with_workspace(),
                 check=False,
             ).returncode
@@ -475,7 +515,11 @@ if modal is not None:
         os.chdir("/workspace")
         for subdir in ("hf", "hf/datasets", "tmp", "checkpoints", "artifacts"):
             (Path("/mnt/halo") / subdir).mkdir(parents=True, exist_ok=True)
-        out_dir = Path(f"/mnt/halo/artifacts/{output_subdir}")
+        out_dir = _resolve_volume_subpath(
+            Path("/mnt/halo/artifacts"),
+            output_subdir,
+            flag_name="--output-subdir",
+        )
         out_dir.mkdir(parents=True, exist_ok=True)
         out_json = out_dir / f"{suite}_summary.json"
 

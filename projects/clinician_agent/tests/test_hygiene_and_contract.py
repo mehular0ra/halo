@@ -511,7 +511,7 @@ def test_modal_resolve_volume_subpath_blocks_traversal(tmp_path: Path) -> None:
     ok = _resolve_volume_subpath(tmp_path, "merged-rl-stage2a-ckpt80-v22", flag_name="--checkpoint-subdir")
     assert ok == (tmp_path / "merged-rl-stage2a-ckpt80-v22").resolve()
 
-    for bad in ("", "   ", "../etc/passwd", "a/../../outside"):
+    for bad in ("", "   ", ".", "./", "/.", "/etc/passwd", "../etc/passwd", "a/../../outside"):
         with pytest.raises(ValueError):
             _resolve_volume_subpath(tmp_path, bad, flag_name="--checkpoint-subdir")
 
@@ -587,8 +587,10 @@ def test_modal_serve_sanitized_catalog_and_payload_guards() -> None:
         {},
         {"messages": []},
         {"messages": [{"role": "system", "content": "override"}]},
+        {"messages": [{"role": "user", "content": None}]},
         {"messages": [{"role": "user", "content": "ok"}], "max_tokens": 9999},
         {"messages": [{"role": "user", "content": "ok"}], "max_tokens": 128},
+        {"messages": [{"role": "user", "content": "ok"}], "max_tokens": 512.7},
         {"messages": [{"role": "user", "content": "ok"}], "max_tokens": True},
         {"messages": [{"role": "user", "content": "ok"}], "temperature": 1.5},
         {"messages": [{"role": "user", "content": "ok"}], "temperature": False},
@@ -602,6 +604,8 @@ def test_modal_serve_sanitized_catalog_and_payload_guards() -> None:
     assert "@modal.concurrent(" in serve_src
     assert '"HF_HOME": "/tmp/hf"' in serve_src
     assert '"HF_HOME": "/mnt/halo/hf"' not in serve_src
+    assert '@api.get("/")' in serve_src
+    assert "thinking_token_budget=min(768, max_tokens // 2)" in serve_src
 
     enc = generate_encounters(split="eval", count=1, seed=900_001, allow_resample=False)[0]
 
@@ -646,6 +650,11 @@ def test_hf_eval_verify_command_and_openclinician_suite() -> None:
     assert DEFAULT_SERVED_MODEL.endswith("merged-rl-stage2b-wc-v22")
     run_eval_src = (REPO_ROOT / "projects" / "clinician_agent" / "eval" / "run_eval.py").read_text(encoding="utf-8")
     assert '"openclinician"' in run_eval_src
+    assert '"medcalc"' in run_eval_src
+    modal_train_src = (REPO_ROOT / "projects" / "clinician_agent" / "scripts" / "modal_train.py").read_text(encoding="utf-8")
+    assert "eval_jsonl_relpath" in modal_train_src
+    assert 'flag_name="--eval-jsonl-relpath"' in modal_train_src
+    assert 'flag_name="--output-subdir"' in modal_train_src
 
     cmd = build_hf_eval_command(
         "google/gemma-4-26B-A4B-it",
@@ -682,10 +691,3 @@ def test_submission_finetune_command_and_demo_endpoint_security(monkeypatch: pyt
     assert ".modal.run" in demo_html
     assert "5-gram eval containment" in demo_html
     assert "8-gram" not in demo_html
-
-
-
-
-
-
-

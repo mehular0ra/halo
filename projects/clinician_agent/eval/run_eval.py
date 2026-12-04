@@ -8,6 +8,8 @@ Backends:
 - ``--backend openai``: Concurrent OpenAI-compatible client for fast vLLM / Baseten / Nebius runs.
 
 Suites:
+- ``openclinician`` (100% token-free):
+    1. OpenClinician-Eval-v2 (or custom ``--eval-jsonl`` held-out encounter suite)
 - ``core`` (default, 100% token-free):
     1. OpenClinician-Eval-v2 (unique held-out multi-turn cases across all 6 scenario packs)
     2. Stanford MedQA-NOTA (stratified INTACT + TRUE-NOTA premature-closure benchmark, MIT)
@@ -17,6 +19,8 @@ Suites:
     5. MedXpertQA-Text (MIT)
     6. CARE-Bench (AACL Nov 2026, Public Test 1 sequential triage timing)
     7. Full General-Capability Regression Guard (100 GSM8K + 12 non-medical IF checks)
+- ``medcalc`` (100% token-free):
+    8. MedCalc-Bench Verified (nsk7153/MedCalc-Bench-Verified, 1,100 cases, CC-BY-SA-4.0)
 - ``all-token-free``: runs both ``core`` and ``companion``.
 """
 
@@ -39,6 +43,10 @@ from projects.clinician_agent.eval.eval_external_mcq import (
     load_medxpertqa_text,
 )
 from projects.clinician_agent.eval.eval_general_regression import evaluate_general_regression
+from projects.clinician_agent.eval.eval_medcalc_verified import (
+    evaluate_medcalc_verified,
+    load_medcalc_verified_items,
+)
 from projects.clinician_agent.eval.eval_medqa_nota import evaluate_medqa_nota, load_medqa_nota_items
 from projects.clinician_agent.eval.eval_openclinician import (
     ChatClientProtocol,
@@ -60,7 +68,7 @@ def main() -> int:
     parser.add_argument("--backend", choices=["hf", "openai"], default="hf")
     parser.add_argument(
         "--suite",
-        choices=["openclinician", "core", "companion", "all-token-free"],
+        choices=["openclinician", "core", "companion", "all-token-free", "medcalc"],
         default="core",
     )
     parser.add_argument("--base-url", default="http://localhost:8000/v1")
@@ -232,6 +240,19 @@ def main() -> int:
             )
             _flush()
             print("[run_eval] Completed general_regression", flush=True)
+
+    if args.suite == "medcalc":
+        mc_items = load_medcalc_verified_items(limit=args.limit_external)
+        summary["results"]["medcalc_bench_verified"] = evaluate_medcalc_verified(
+            client,
+            mc_items,
+            seed=seeds[0],
+            temperature=args.temperature,
+            max_tokens=args.max_tokens,
+            concurrency=effective_concurrency,
+        )
+        _flush()
+        print("[run_eval] Completed medcalc_bench_verified", flush=True)
 
     _flush()
     print(f"Wrote evaluation summary to {out_path}")

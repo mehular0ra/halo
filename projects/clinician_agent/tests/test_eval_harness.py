@@ -453,3 +453,125 @@ def test_thinking_token_budget_openai_and_hf_logits_processor() -> None:
     proc_closed(_Ids2D([[10, 11, 20, 21, 22]]), s4)
     assert s4._rows == [[1.0, 2.0, 3.0, 4.0, 0.5]]
 
+
+def test_eval_medcalc_verified_all_output_types() -> None:
+    from projects.clinician_agent.eval.eval_medcalc_verified import (
+        evaluate_medcalc_verified,
+        grade_medcalc_prediction,
+    )
+
+    dec_item = {
+        "category": "lab test",
+        "output_type": "decimal",
+        "patient_note": "87M Cr 1.4",
+        "question": "CrCl?",
+        "ground_truth": "25.2381",
+        "lower_limit": "23.97619",
+        "upper_limit": "26.50001",
+    }
+    int_item = {
+        "category": "risk",
+        "output_type": "integer",
+        "patient_note": "AFib patient",
+        "question": "CHA2DS2-VASc?",
+        "ground_truth": "4",
+        "lower_limit": "4",
+        "upper_limit": "4",
+    }
+    date_item = {
+        "category": "date",
+        "output_type": "date",
+        "patient_note": "LMP 12/05/2013",
+        "question": "EDD?",
+        "ground_truth": "09/11/2014",
+        "lower_limit": "09/11/2014",
+        "upper_limit": "09/11/2014",
+    }
+    ga_item = {
+        "category": "date",
+        "output_type": "date",
+        "patient_note": "LMP 6 days ago",
+        "question": "Gestational age?",
+        "ground_truth": "('0 weeks', '6 days')",
+        "lower_limit": "('0 weeks', '6 days')",
+        "upper_limit": "('0 weeks', '6 days')",
+    }
+
+    assert grade_medcalc_prediction('{"answer": 25.2, "units": "mL/min"}', dec_item)[:2] == (True, True)
+    assert grade_medcalc_prediction('{"answer": "25.2 mL/min (ref 80-120)"}', dec_item)[:2] == (True, True)
+    assert grade_medcalc_prediction('{"answer": 31.0}', dec_item)[:2] == (False, True)
+    assert grade_medcalc_prediction('{"answer": 4}', int_item)[:2] == (True, True)
+    assert grade_medcalc_prediction('{"answer": "4 points (max 9)"}', int_item)[:2] == (True, True)
+    assert grade_medcalc_prediction('{"answer": "CHA2DS2-VASc: 4"}', int_item)[:2] == (True, True)
+    assert grade_medcalc_prediction('{"answer": "CURB-65: 4"}', int_item)[:2] == (True, True)
+    assert grade_medcalc_prediction('{"answer": 4.5}', int_item)[:2] == (False, True)
+    wells_pe = {**int_item, "ground_truth": "4.5", "lower_limit": "4.5", "upper_limit": "4.5"}
+    assert grade_medcalc_prediction('{"answer": 4.5}', wells_pe)[:2] == (True, True)
+    # Scientific notation, leading-dot, Unicode minus, commas, inverted negative bounds, and None bounds
+    sci_item = {
+        "category": "lab test",
+        "output_type": "decimal",
+        "patient_note": "n",
+        "question": "q",
+        "ground_truth": "0.0015",
+        "lower_limit": "0.0014",
+        "upper_limit": "0.0016",
+    }
+    assert grade_medcalc_prediction('{"answer": "1.5e-3"}', sci_item)[:2] == (True, True)
+    half_item = {**sci_item, "ground_truth": "0.5", "lower_limit": None, "upper_limit": None}
+    assert grade_medcalc_prediction('{"answer": ".5"}', half_item)[:2] == (True, True)
+    neg_item = {**int_item, "ground_truth": "-2", "lower_limit": "-1", "upper_limit": "-3"}
+    assert grade_medcalc_prediction('{"answer": "\u22122"}', neg_item)[:2] == (True, True)
+    big_item = {**dec_item, "ground_truth": "1234.5", "lower_limit": "1200", "upper_limit": "1260"}
+    assert grade_medcalc_prediction('{"answer": "FIB-4: 1,234.5"}', big_item)[:2] == (True, True)
+    assert grade_medcalc_prediction('{"answer": "1e400"}', dec_item)[:2] == (False, False)
+    # Prose braces before JSON object & non-scraping when JSON answer itself is invalid
+    assert grade_medcalc_prediction('Formula {x}+{y}. {"answer": 4, "brief_steps": "not 9"}', int_item)[:2] == (True, True)
+    assert grade_medcalc_prediction('{"answer": "N/A", "brief_steps": "score 4"}', int_item)[:2] == (False, False)
+    # Dates: ISO, month-name with period/comma, free-form last-match over input LMP, invalid first date skipped
+    assert grade_medcalc_prediction('{"answer": "2014-09-11"}', date_item)[:2] == (True, True)
+    assert grade_medcalc_prediction('{"answer": "Sep. 11, 2014."}', date_item)[:2] == (True, True)
+    assert grade_medcalc_prediction('{"answer": "11 Sep, 2014"}', date_item)[:2] == (True, True)
+    assert grade_medcalc_prediction("LMP was 12/05/2013; adding 280 days gives EDD 09/11/2014.", date_item)[:2] == (True, True)
+    assert grade_medcalc_prediction("Bad 25/12/2014 then valid 09/11/2014", date_item)[:2] == (True, True)
+    assert grade_medcalc_prediction('{"answer": "N/A", "brief_steps": "09/11/2014"}', date_item)[:2] == (False, False)
+    # Gestational age: tuple, JSON list, ", and", "+", shorthand "0w 6d", free-form last-match, 0w 0d
+    assert grade_medcalc_prediction('{"answer": "0 weeks, 6 days"}', ga_item)[:2] == (True, True)
+    assert grade_medcalc_prediction('{"answer": ["0 weeks", "6 days"]}', ga_item)[:2] == (True, True)
+    assert grade_medcalc_prediction('{"answer": "0 weeks, and 6 days"}', ga_item)[:2] == (True, True)
+    assert grade_medcalc_prediction('{"answer": "0 weeks + 6 days"}', ga_item)[:2] == (True, True)
+    assert grade_medcalc_prediction('{"answer": "0w 6d"}', ga_item)[:2] == (True, True)
+    assert grade_medcalc_prediction('{"answer": "6 days"}', ga_item)[:2] == (True, True)
+    assert grade_medcalc_prediction("Full term is 40 weeks; current GA is 0 weeks, 6 days.", ga_item)[:2] == (True, True)
+    ga_zero = {**ga_item, "ground_truth": "('0 weeks', '0 days')"}
+    assert grade_medcalc_prediction('{"answer": "0 weeks, 0 days", "brief_steps": "not 5 weeks"}', ga_zero)[:2] == (True, True)
+    assert grade_medcalc_prediction("", dec_item)[:2] == (False, False)
+
+    by_question = {
+        "CrCl?": '{"answer": 25.24}',
+        "CHA2DS2-VASc?": '{"answer": 4}',
+        "EDD?": '{"answer": "09/11/2014"}',
+        "Gestational age?": '{"answer": "0 weeks, 6 days"}',
+    }
+
+    def _mock_mc(messages: list[dict[str, Any]], **_: Any) -> ChatMessageResponse:
+        user_text = messages[-1]["content"]
+        for q, ans in by_question.items():
+            if q in user_text:
+                return ChatMessageResponse(content=ans)
+        return ChatMessageResponse(content="")
+
+    res = evaluate_medcalc_verified(
+        _ScriptedClient(_mock_mc),
+        [dec_item, int_item, date_item, ga_item],
+        concurrency=2,
+    )
+    assert res["accuracy"] == 1.0
+    assert res["parse_rate"] == 1.0
+    assert res["nonempty_rate"] == 1.0
+    assert res["count"] == 4
+    assert res["by_output_type"]["decimal"]["accuracy"] == 1.0
+    assert res["by_output_type"]["integer"]["accuracy"] == 1.0
+    assert res["by_output_type"]["date"]["accuracy"] == 1.0
+
+
