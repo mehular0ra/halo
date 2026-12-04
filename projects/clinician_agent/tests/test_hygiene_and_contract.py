@@ -99,18 +99,25 @@ def test_training_configs_respect_halo_130_invariants_and_no_test_size_resplit()
     # BLOCK-3: None of the training configs may set `test_size:` (prevents Halo concat+resplit leakage).
     for name in (
         "sft_gemma4_26b_lora.yaml",
+        "sft_gemma4_e4b_lora.yaml",
+        "offline_grpo_gemma4_e4b_lora_wc.yaml",
         "env_grpo_gemma4_26b_lora.yaml",
         "env_grpo_gemma4_26b_lora_hfjobs_envonly.yaml",
         "env_grpo_gemma4_26b_lora_stage2b_hard.yaml",
+        "env_grpo_gemma4_26b_lora_stage2c_wc.yaml",
         "env_grpo_gemma4_26b_lora_maxrl_ablation.yaml",
     ):
         txt = (cfg_dir / name).read_text(encoding="utf-8")
         assert "\ntest_size:" not in txt, f"Config {name} must not set test_size (leaks val into train)"
+        assert "attn_implementation: sdpa" in txt
+        assert "moe_balancing: none" in txt
+        assert "save_only_model: true" in txt
 
     for name in (
         "env_grpo_gemma4_26b_lora.yaml",
         "env_grpo_gemma4_26b_lora_hfjobs_envonly.yaml",
         "env_grpo_gemma4_26b_lora_stage2b_hard.yaml",
+        "env_grpo_gemma4_26b_lora_stage2c_wc.yaml",
         "env_grpo_gemma4_26b_lora_maxrl_ablation.yaml",
     ):
         txt = (cfg_dir / name).read_text(encoding="utf-8")
@@ -127,17 +134,36 @@ def test_training_configs_respect_halo_130_invariants_and_no_test_size_resplit()
         assert "no_tool_use_penalty: 0.0" in txt
         assert 'ray_address: "auto"' in txt
         m_budget = re.search(r"(?m)^rollout_actor_budget:\s*(\d+)\b", txt)
-        assert m_budget is not None and int(m_budget.group(1)) in (8, 16)
-        assert "save_only_model: true" in txt
+        assert m_budget is not None and int(m_budget.group(1)) in (4, 8, 16)
+        m_conc_rollouts = re.search(r"(?m)^max_concurrent_rollouts:\s*(\d+)\b", txt)
+        m_eval_bs = re.search(r"(?m)^eval_rollout_batch_size:\s*(\d+)\b", txt)
+        assert m_conc_rollouts is not None and m_eval_bs is not None
+        assert int(m_eval_bs.group(1)) <= int(m_conc_rollouts.group(1)), (
+            f"{name}: eval_rollout_batch_size ({m_eval_bs.group(1)}) must be <= max_concurrent_rollouts "
+            f"({m_conc_rollouts.group(1)}) per Halo _reject_eval_round_over_cap"
+        )
         assert "reasoning_floor:" not in txt
         assert "routing_replay:" not in txt
 
-    # WARN-2: Stage 2a & 2b White Circle concurrency capped at <= 3 per Ray actor.
-    for name in ("env_grpo_gemma4_26b_lora.yaml", "env_grpo_gemma4_26b_lora_stage2b_hard.yaml"):
+    # WARN-2: White Circle concurrency capped at <= 3 per Ray actor.
+    for name in (
+        "env_grpo_gemma4_26b_lora.yaml",
+        "env_grpo_gemma4_26b_lora_stage2b_hard.yaml",
+        "env_grpo_gemma4_26b_lora_stage2c_wc.yaml",
+    ):
         txt = (cfg_dir / name).read_text(encoding="utf-8")
         m_conc = re.search(r"(?m)^\s*max_concurrency:\s*(\d+)\b", txt)
         assert m_conc is not None, f"Missing max_concurrency in {name}"
         assert 1 <= int(m_conc.group(1)) <= 3, f"Expected 1 <= max_concurrency <= 3 in {name}, got {m_conc.group(1)}"
+
+    # E4B Offline GRPO invariants (dense gemma4 trains offline per Halo dense_tower_refusal).
+    e4b_off = (cfg_dir / "offline_grpo_gemma4_e4b_lora_wc.yaml").read_text(encoding="utf-8")
+    assert "loss_type: dapo" in e4b_off
+    assert "use_chunked_grpo_logprobs: true" in e4b_off
+    assert "kl_beta: 0.04" in e4b_off
+    assert "min_log_prob: -3.0" in e4b_off
+    assert "initial_min_log_prob: -0.5" in e4b_off
+    assert "num_eval_examples:" not in e4b_off
 
     # WARN-1: MaxRL ablation is strictly environment-only (no additive White Circle floor).
     maxrl_txt = (cfg_dir / "env_grpo_gemma4_26b_lora_maxrl_ablation.yaml").read_text(encoding="utf-8")

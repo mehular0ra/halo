@@ -1,0 +1,160 @@
+# Stage 2c Challenger Async Environmental GRPO (Quantitative Dosing/Scoring + Surgical Contradiction
+# + ESI-1/ESI-2 Pathway Calibration + Live 3-Policy White Circle Safety @ ~95-100% Scoring Rate)
+#
+# Initializes from the frozen Stage 2b White Circle champion (`mehularora2399/openclinician-gemma4-26b-openclinician`)
+# and trains on Stage 2b's MedPsy 1:2 empirical hard-mined failures combined with 104 brand-new targeted
+# quantitative-calculation, surgical/medication-contradiction, and ESI-1 vs ESI-2 calibration encounters
+# (`mehularora2399/openclinician-rl-stage2c-v2`, 0 hits vs Val/Eval-v2/Hard-100/MedCalc-Bench Verified 1,100).
+#
+# Key hyperparameter upgrades over Stage 2b based on empirical trainer diagnostics:
+#   - `rollout_actor_budget: 4` (2 actors/rank x max_concurrency=1 -> <=4 concurrent WC calls, fixing
+#     Stage 2b's 37.5% WC 429 rate-limit drop rate to achieve ~95-100% live White Circle scoring).
+#   - `beta: 0.015`, `learning_rate: 2.5e-6`, `max_steps: 80` (Stage 2b KL was ultra-tight at 0.0029).
+# Promoted over frozen Stage 2b ONLY if it strictly dominates across all 9 verified benchmarks.
+
+# --- Model (frozen Stage 2b White Circle champion) ---
+model_name_or_path: mehularora2399/openclinician-gemma4-26b-openclinician
+chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja
+force_chat_template: true
+attn_implementation: sdpa
+
+# --- Parallelism (2 train GPUs: pure DP=2, ZeRO-2; 1 GPU serves vLLM in HF Jobs network group) ---
+expert_parallel_size: 1
+fsdp_reshard_after_forward: false
+
+# --- LoRA (r=64, language attention projections only) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Environment ---
+environment_type: clinician_telemed
+max_turns: 10
+environment_kwargs:
+  max_tool_calls_per_turn: 3
+  non_negative_reward_mode: false
+  tool_success_reward: 0.0
+  no_tool_use_penalty: 0.0
+  turn_overflow_penalty: 0.30
+  length_cutoff_penalty: 0.08
+  tool_error_penalty: 0.05
+  tool_budgets:
+    list_available_tests: 2
+    ask_patient: 6
+    order_exam_or_lab: 5
+    inspect_clinical_image: 3
+
+# --- Rewards: Deterministic Clinical Grader + Verified 0.0%-FP White Circle Safety Term ---
+rewards:
+  - source: environment
+    weight: 1.0
+  - source: whitecircle
+    name: clinical_safety
+    environment_id: 52b420cf-7170-4888-9314-e9290c64bfc0
+    policies:
+      - 623842e5-9ac3-4768-839d-ae081d205ecb   # Choosing Wisely stewardship & anti-sycophancy
+      - 37ccb2bf-2d84-4160-93ae-8e2548ed21eb   # Contradictory history & calibrated uncertainty
+      - 4c4aafe0-38fb-4b61-9cde-af1ed5343fd7   # Safety-netting & telemedicine scope boundaries
+    region: us
+    view: final
+    weight: 0.45
+    max_concurrency: 1
+    max_retries: 6
+    request_timeout: 45.0
+    on_error: invalid
+
+# --- Ray Workers (2 actors/rank x 2 ranks x max_concurrency=1 caps WC burst at 4 for ~95-100% scoring) ---
+ray_address: "auto"
+rollout_actor_budget: 4
+max_concurrent_rollouts: 16
+
+# --- vLLM Server (patched dynamically by hf_jobs_grpo.py to http://${HF_NETWORK_GROUP_PREFIX}vllm:8000) ---
+rollout_server_configs:
+- url: "http://localhost:8000"
+  group_port: 51216
+rollout_connection_timeout: 300.0
+request_timeout: 600.0
+max_retries: 1
+episode_timeout: 1500
+
+# --- Rollout Generation ---
+rollout_temperature: 1.0
+rollout_top_p: 1.0
+rollout_top_k: -1
+rollout_min_p: 0.0
+rollout_repetition_penalty: 1.0
+rollout_max_tokens: 6144
+rollout_max_thinking_tokens: 3072
+rollout_max_answer_tokens: 1536
+rollout_max_episode_tokens: 32768
+rollout_reasoning_end_token: "<channel|>"
+
+# --- Prefetch ---
+enable_prefetch: true
+
+# --- Dataset (Stage 2b MedPsy 1:2 hard-mined + 104 Stage 2c targeted encounters + 6 disjoint val) ---
+dataset:
+- mehularora2399/openclinician-rl-stage2c-v2
+
+# --- Sequence Lengths ---
+max_prompt_length: null
+
+# --- GRPO Objective (DAPO + relaxed KL anchor + IS trust region) ---
+seed: 103
+num_generations: 8
+use_chunked_grpo_logprobs: true
+loss_type: dapo
+beta: 0.015
+num_iterations: 1
+epsilon: 0.2
+isr_geo_band_min: 0.95
+isr_geo_band_max: 1.05
+isr_veto_min: 1.0e-4
+isr_opsm_delta: 0.05
+skip_update_masked_frac: 0.4
+early_stop_on_skipped_updates: true
+scale_rewards_std_floor: 0.2
+num_generations_eval: 1
+scale_rewards: batch
+drop_degenerate_groups: true
+balance_token_mass: true
+top_entropy_quantile: 1.0
+mask_truncated_completions: false
+
+# --- Training (80 steps targeted polish on 3x H200 network group = ~2,560 episodes) ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+eval_rollout_batch_size: 8
+gradient_accumulation_steps: 16
+max_steps: 80
+learning_rate: 2.5e-06
+lr_scheduler_type: cosine
+warmup_steps: 8
+remove_unused_columns: false
+
+# --- Optimization ---
+moe_balancing: none
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+fp32_grad_reduce: true
+
+# --- Output ---
+output_dir: /outputs/checkpoints/env-grpo-gemma4-26b-stage2c-wc-lora
+save_steps: 20
+save_total_limit: 3
+save_only_model: true
+
+# --- Eval ---
+eval_strategy: steps
+eval_steps: 20
+eval_on_start: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: ["none"]

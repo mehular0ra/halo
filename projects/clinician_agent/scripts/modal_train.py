@@ -1191,4 +1191,96 @@ if modal is not None:
 
         return json.dumps(smoke_report, indent=2)
 
+    @app.function(
+        image=halo_image,
+        gpu="H200",
+        volumes={"/mnt/halo": volume},
+        secrets=[modal.Secret.from_name("huggingface-secret")],
+        timeout=3 * 3600,
+    )
+    def train_halo_lora_1gpu(
+        mode: str,
+        dataset_id: str,
+        output_subdir: str,
+        model_checkpoint_subdir: str = "",
+        hub_model_id: str = "",
+    ) -> int:
+        """Run Halo 1.3.0 LoRA SFT or Offline GRPO on 1x H200 for dense Gemma 4 E4B (Apache-2.0)."""
+        mode_map = {
+            "sft": (
+                "scripts/training/sft.py",
+                Path("/workspace/projects/clinician_agent/configs/sft_gemma4_e4b_lora.yaml"),
+            ),
+            "offline_grpo": (
+                "scripts/training/grpo/offline.py",
+                Path("/workspace/projects/clinician_agent/configs/offline_grpo_gemma4_e4b_lora_wc.yaml"),
+            ),
+        }
+        if mode not in mode_map:
+            raise ValueError(f"Unsupported mode {mode!r}; expected one of {tuple(mode_map)}.")
+        resolved_dataset = validate_dataset_id(dataset_id)
+        safe_hub = _validate_bucket_id(hub_model_id, flag_name="--hub-model-id") if hub_model_id.strip() else ""
+        out_dir = _resolve_volume_subpath(
+            Path("/mnt/halo/checkpoints"),
+            output_subdir,
+            flag_name="--output-subdir",
+        )
+        model_override = ""
+        if model_checkpoint_subdir.strip():
+            ckpt_dir = _resolve_volume_subpath(
+                Path("/mnt/halo/checkpoints"),
+                model_checkpoint_subdir,
+                flag_name="--model-checkpoint-subdir",
+            )
+            if not (ckpt_dir / "config.json").is_file():
+                raise FileNotFoundError(f"Base checkpoint missing config.json: {ckpt_dir}")
+            model_override = str(ckpt_dir)
+
+        for subdir in ("hf", "hf/datasets", "tmp", "checkpoints", "datasets", "artifacts"):
+            (Path("/mnt/halo") / subdir).mkdir(parents=True, exist_ok=True)
+        os.chdir("/workspace")
+
+        script_path, cfg_path = mode_map[mode]
+        text = cfg_path.read_text(encoding="utf-8")
+        updated, n_ds = re.subn(
+            r"(?m)^(dataset:\s*\n-\s+)\S+",
+            lambda m: f"{m.group(1)}{resolved_dataset}",
+            text,
+            count=1,
+        )
+        if n_ds != 1:
+            raise RuntimeError(f"Could not patch `dataset:` entry in {cfg_path}")
+        if model_override:
+            updated, n_mod = re.subn(
+                r"(?m)^model_name_or_path:\s*\S+",
+                lambda _: f"model_name_or_path: {model_override}",
+                updated,
+                count=1,
+            )
+            if n_mod != 1:
+                raise RuntimeError(f"Could not patch `model_name_or_path:` entry in {cfg_path}")
+
+        patched = Path(f"/tmp/halo_{mode}_1gpu.yaml")
+        patched.write_text(updated, encoding="utf-8")
+
+        cmd = [
+            "torchrun",
+            "--nproc_per_node=1",
+            script_path,
+            str(patched),
+            f"--output_dir={out_dir}",
+            "--report_to=none",
+        ]
+        if safe_hub:
+            from huggingface_hub import HfApi
+
+            HfApi().create_repo(repo_id=safe_hub, repo_type="model", private=True, exist_ok=True)
+            cmd.extend(["--push_to_hub=true", f"--hub_model_id={safe_hub}"])
+
+        rc = subprocess.run(cmd, check=False).returncode
+        volume.commit()
+        if rc != 0:
+            raise RuntimeError(f"Halo {mode} 1xH200 training failed with exit code {rc}")
+        return rc
+
 
