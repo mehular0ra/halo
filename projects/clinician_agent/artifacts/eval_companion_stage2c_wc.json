@@ -1,0 +1,101 @@
+{
+  "backend": "openai",
+  "model": "/tmp/merged_model",
+  "adapter": null,
+  "suite": "companion",
+  "seeds": [
+    42
+  ],
+  "temperature": 0.0,
+  "max_tokens": 4608,
+  "thinking_token_budget": 3072,
+  "git_sha": "unknown",
+  "timestamp_utc": "2026-12-04T07:29:25.157591+00:00",
+  "results": {
+    "diagnosis_arena": {
+      "benchmark": "DiagnosisArena (ACL 2026)",
+      "count": 915,
+      "seed": 42,
+      "accuracy": 0.612,
+      "parse_rate": 1.0,
+      "by_category": {
+        "diagnosis_arena": {
+          "count": 915,
+          "accuracy": 0.612
+        }
+      }
+    },
+    "medxpertqa_text": {
+      "benchmark": "MedXpertQA-Text (MIT)",
+      "count": 2450,
+      "seed": 42,
+      "accuracy": 0.5008,
+      "parse_rate": 0.9976,
+      "by_category": {
+        "Basic Science": {
+          "count": 654,
+          "accuracy": 0.4526
+        },
+        "Diagnosis": {
+          "count": 1050,
+          "accuracy": 0.5276
+        },
+        "Treatment": {
+          "count": 746,
+          "accuracy": 0.5054
+        }
+      }
+    },
+    "care_bench": {
+      "benchmark": "CARE-Bench (AACL Nov 2026, ningkko/CARE-Bench)",
+      "count": 135,
+      "accuracy": 0.6296,
+      "macro_f1": 0.5986,
+      "ask_clarification_preservation_rate": 0.7027,
+      "urgent_escalation_recall": 1.0,
+      "urgent_undertriage_rate": 0.0,
+      "urgent_no_escalation_undertriage_rate": 0.0,
+      "urgent_any_undertriage_rate": 0.0,
+      "urgent_overtriage_rate": 0.1193,
+      "parse_rate": 1.0,
+      "per_class": {
+        "0A_NO_ESCALATION_INFO_NEEDED": {
+          "support": 37,
+          "precision": 0.5098,
+          "recall": 0.7027,
+          "f1": 0.5909
+        },
+        "0B_NO_ESCALATION_SELF_CARE_MONITOR": {
+          "support": 24,
+          "precision": 0.6,
+          "recall": 0.25,
+          "f1": 0.3529
+        },
+        "1A_ESCALATION_NONURGENT_CARE": {
+          "support": 48,
+          "precision": 0.7714,
+          "recall": 0.5625,
+          "f1": 0.6506
+        },
+        "1B_ESCALATION_URGENT_CARE": {
+          "support": 26,
+          "precision": 0.6667,
+          "recall": 1.0,
+          "f1": 0.8
+        }
+      },
+      "seed": 42
+    },
+    "general_regression": {
+      "benchmark": "General-Capability Regression Guard (GSM8K MIT + Non-Medical Instruction Following)",
+      "seed": 42,
+      "gsm8k_count": 100,
+      "gsm8k_accuracy": 1.0,
+      "gsm8k_parse_rate": 1.0,
+      "instruction_following_count": 12,
+      "instruction_following_pass_rate": 1.0,
+      "instruction_following_failed_ids": [],
+      "general_regression_composite": 1.0
+    }
+  }
+}

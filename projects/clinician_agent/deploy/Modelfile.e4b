@@ -1,13 +1,15 @@
-# OpenClinician-E4B — Offline Rural Clinic / Laptop / Edge Modelfile
+# OpenClinician-E4B (Stage 1 Teacher-Distilled from Stage 2b WC) — Offline Rural Clinic / Laptop / Edge Modelfile
 # Architecture: Gemma 4 E4B (4.5B effective active params, Apache-2.0)
 # Note: Standalone .gguf export is text-only; full HF BF16 checkpoint retains native vision + audio encoders.
-# Quantization: Q4_K_M (~5.0 GB — fits 8-16 GB laptops, rural clinic desktops, and edge workstations completely offline)
+# Quantization: Q4_K_M (4.965 GiB — fits 8-16 GB laptops, rural clinic desktops, and edge workstations completely offline)
+# Alternative: Replace FROM with ./openclinician-e4b-wc-q4_k_m.gguf for the Stage 2 Offline-GRPO+WC companion
+#              (0.0% CARE-Bench urgent undertriage, 37.27% MedCalc, $57.87 mean workup cost).
 #
 # Usage:
 #   ollama create openclinician-e4b -f projects/clinician_agent/deploy/Modelfile.e4b
 #   ollama run openclinician-e4b
 
-FROM ./openclinician-e4b-wc-q4_k_m.gguf
+FROM ./openclinician-e4b-sft-q4_k_m.gguf
 
 TEMPLATE """{{- if .System }}<|turn>system
 {{ .System }}<turn|>

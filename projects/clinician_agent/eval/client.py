@@ -423,11 +423,23 @@ class OpenAICompatibleClient:
         raise RuntimeError(f"Chat completion failed after {self.max_retries + 1} attempts: {last_err}")
 
 
+def resolve_attn_implementation(model_cfg: Any, requested: str = "sdpa") -> str:
+    """Fall back to ``eager`` attention when a checkpoint declares an audio tower (e.g., Gemma 4 E4B).
+
+    Under ``transformers`` 5.x, ``Gemma4AudioModel`` raises ``ValueError`` if loaded with ``sdpa``;
+    preserving ``sdpa`` for text/vision-only Gemma 4 26B-A4B keeps Halo's wide-head SDPA fast path.
+    """
+    if requested == "sdpa" and bool(getattr(model_cfg, "audio_config", None)):
+        return "eager"
+    return requested
+
+
 class HuggingFaceLocalClient:
     """Self-contained local ``transformers`` + optional ``peft`` inference client for Halo's training image.
 
-    Requires NO external vLLM process or API keys. Uses ``attn_implementation="sdpa"`` (required for
-    Gemma 4 ``global_head_dim=512``) and parses native Gemma 4 thought channels and tool calls.
+    Requires NO external vLLM process or API keys. Uses ``attn_implementation="sdpa"`` by default (required for
+    Gemma 4 26B-A4B ``global_head_dim=512``, automatically falling back to ``"eager"`` for checkpoints with
+    ``audio_config`` such as Gemma 4 E4B) and parses native Gemma 4 thought channels and tool calls.
     """
 
     def __init__(
@@ -482,11 +494,13 @@ class HuggingFaceLocalClient:
             except ImportError:
                 model_cls = AutoModelForCausalLM
 
+        effective_attn = resolve_attn_implementation(model_cfg, attn_implementation)
+        self.attn_implementation = effective_attn
         base_model = model_cls.from_pretrained(
             model,
             torch_dtype=torch.bfloat16,
             device_map=device_map,
-            attn_implementation=attn_implementation,
+            attn_implementation=effective_attn,
         )
         # Repair transformers 5 meta-init non-persistent buffers (embed_scale, RoPE inv_freq) when inside Halo.
         try:

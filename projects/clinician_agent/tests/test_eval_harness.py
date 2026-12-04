@@ -14,6 +14,7 @@ from projects.clinician_agent.eval.client import (
     parse_gemma4_args,
     parse_gemma4_generation,
     prepare_messages_for_gemma4_template,
+    resolve_attn_implementation,
     resolve_gemma4_eos_token_ids,
     resolve_gemma4_reasoning_end_token_id,
 )
@@ -575,3 +576,15 @@ def test_eval_medcalc_verified_all_output_types() -> None:
     assert res["by_output_type"]["date"]["accuracy"] == 1.0
 
 
+def test_resolve_attn_implementation_audio_fallback() -> None:
+    from types import SimpleNamespace
+
+    cfg_26b = SimpleNamespace(model_type="gemma4", vision_config={"hidden_size": 768})
+    cfg_e4b = SimpleNamespace(model_type="gemma4", audio_config={"hidden_size": 1024})
+    cfg_empty_audio = SimpleNamespace(model_type="gemma4", audio_config=None)
+
+    assert resolve_attn_implementation(cfg_26b, "sdpa") == "sdpa"
+    assert resolve_attn_implementation(cfg_empty_audio, "sdpa") == "sdpa"
+    assert resolve_attn_implementation(cfg_e4b, "sdpa") == "eager"
+    assert resolve_attn_implementation(cfg_e4b, "flash_attention_2") == "flash_attention_2"
+    assert resolve_attn_implementation(cfg_26b, "eager") == "eager"

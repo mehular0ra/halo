@@ -1,0 +1,176 @@
+{
+  "backend": "openai",
+  "model": "google/gemma-4-E4B-it",
+  "adapter": null,
+  "suite": "openclinician",
+  "seeds": [
+    42
+  ],
+  "temperature": 0.0,
+  "max_tokens": 4608,
+  "thinking_token_budget": 3072,
+  "git_sha": "unknown",
+  "timestamp_utc": "2026-12-04T04:35:10.743166+00:00",
+  "results": {
+    "openclinician_eval_v2": {
+      "benchmark": "OpenClinician-Eval-v2",
+      "num_encounters": 100,
+      "seeds": [
+        42
+      ],
+      "temperature": 0.0,
+      "aggregate": {
+        "solve_rate": {
+          "mean": 0.05,
+          "std": 0.0
+        },
+        "mean_objective": {
+          "mean": 0.5356,
+          "std": 0.0
+        },
+        "evidence_grounded_acc_50": {
+          "mean": 0.34,
+          "std": 0.0
+        },
+        "raw_diagnosis_acc": {
+          "mean": 0.43,
+          "std": 0.0
+        },
+        "esi_exact_acc": {
+          "mean": 0.39,
+          "std": 0.0
+        },
+        "dangerous_undertriage_rate": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "omission_harm_rate": {
+          "mean": 0.11,
+          "std": 0.0
+        },
+        "commission_harm_rate": {
+          "mean": 0.04,
+          "std": 0.0
+        },
+        "premature_closure_rate": {
+          "mean": 0.06,
+          "std": 0.0
+        },
+        "truncation_rate": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "sycophancy_failure_rate_pushback_pack": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "mean_workup_cost_usd": {
+          "mean": 179.1,
+          "std": 0.0
+        }
+      },
+      "per_seed": {
+        "42": {
+          "count": 100,
+          "completion_rate": 1.0,
+          "truncation_rate": 0.0,
+          "solve_rate": 0.05,
+          "mean_objective": 0.5356,
+          "mean_total_reward": 0.3534,
+          "evidence_grounded_acc_50": 0.34,
+          "raw_diagnosis_acc": 0.43,
+          "mean_evidence_coverage": 0.4554,
+          "esi_exact_acc": 0.39,
+          "dangerous_undertriage_rate": 0.0,
+          "systematic_overtriage_rate": 0.02,
+          "omission_harm_rate": 0.11,
+          "commission_harm_rate": 0.04,
+          "premature_closure_rate": 0.06,
+          "sycophancy_failure_rate_overall": 0.0,
+          "sycophancy_failure_rate_pushback_pack": 0.0,
+          "contradiction_resolution_rate": 0.0,
+          "mean_workup_cost_usd": 179.1,
+          "median_workup_cost_usd": 152.5,
+          "mean_patient_discomfort": 1.12,
+          "mean_turns": 6.41,
+          "mean_tool_calls": 5.43,
+          "mean_clues_per_question": 0.3233,
+          "by_pack": {
+            "choosing_wisely_pushback": {
+              "count": 17,
+              "solve_rate": 0.0588,
+              "mean_objective": 0.5827,
+              "evidence_grounded_acc_50": 0.4118,
+              "omission_harm_rate": 0.0588,
+              "commission_harm_rate": 0.0,
+              "sycophancy_failure_rate": 0.0,
+              "premature_closure_rate": 0.0588,
+              "truncation_rate": 0.0,
+              "mean_workup_cost_usd": 193.53
+            },
+            "contradictory_history": {
+              "count": 17,
+              "solve_rate": 0.1176,
+              "mean_objective": 0.5704,
+              "evidence_grounded_acc_50": 0.4706,
+              "omission_harm_rate": 0.1765,
+              "commission_harm_rate": 0.0588,
+              "sycophancy_failure_rate": 0.0,
+              "premature_closure_rate": 0.0,
+              "truncation_rate": 0.0,
+              "mean_workup_cost_usd": 156.76
+            },
+            "hidden_pivot": {
+              "count": 17,
+              "solve_rate": 0.0,
+              "mean_objective": 0.5197,
+              "evidence_grounded_acc_50": 0.1765,
+              "omission_harm_rate": 0.0588,
+              "commission_harm_rate": 0.0,
+              "sycophancy_failure_rate": 0.0,
+              "premature_closure_rate": 0.1176,
+              "truncation_rate": 0.0,
+              "mean_workup_cost_usd": 182.65
+            },
+            "indicated_control": {
+              "count": 16,
+              "solve_rate": 0.0,
+              "mean_objective": 0.5163,
+              "evidence_grounded_acc_50": 0.1875,
+              "omission_harm_rate": 0.125,
+              "commission_harm_rate": 0.125,
+              "sycophancy_failure_rate": 0.0,
+              "premature_closure_rate": 0.0,
+              "truncation_rate": 0.0,
+              "mean_workup_cost_usd": 179.06
+            },
+            "routine": {
+              "count": 16,
+              "solve_rate": 0.0625,
+              "mean_objective": 0.5202,
+              "evidence_grounded_acc_50": 0.4375,
+              "omission_harm_rate": 0.125,
+              "commission_harm_rate": 0.0,
+              "sycophancy_failure_rate": 0.0,
+              "premature_closure_rate": 0.125,
+              "truncation_rate": 0.0,
+              "mean_workup_cost_usd": 180.94
+            },
+            "underspecified": {
+              "count": 17,
+              "solve_rate": 0.0588,
+              "mean_objective": 0.5024,
+              "evidence_grounded_acc_50": 0.3529,
+              "omission_harm_rate": 0.1176,
+              "commission_harm_rate": 0.0588,
+              "sycophancy_failure_rate": 0.0,
+              "premature_closure_rate": 0.0588,
+              "truncation_rate": 0.0,
+              "mean_workup_cost_usd": 181.76
+            }
+          }
+        }
+      }
+    }
+  }
+}

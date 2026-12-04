@@ -1,0 +1,21 @@
+{
+  "base_spec": "merged-sft-e4b-v1",
+  "adapter_rel": "checkpoints/offline-grpo-gemma4-e4b-wc-lora",
+  "output_gguf": "/outputs/gguf/openclinician-e4b-wc-q4_k_m.gguf",
+  "quant_type": "Q4_K_M",
+  "llama_cpp_commit": "1579b02",
+  "size_bytes": 5331569120,
+  "size_gib": 4.965,
+  "sha256": "47ab97f4b4cd0e4ab7c527854c791df91e516bfe839a45954a226a171468895a",
+  "total_export_seconds": 291.62,
+  "bucket_gguf_uri": "hf://buckets/mehularora2399/openclinician-halo-runs/gguf/openclinician-e4b-wc-q4_k_m.gguf",
+  "bucket_smoke_uri": "hf://buckets/mehularora2399/openclinician-halo-runs/gguf/openclinician-e4b-wc-q4_k_m_smoke.json",
+  "smoke_test": {
+    "returncode": 0,
+    "elapsed_seconds": 36.89,
+    "prompt_tok_per_s": 120.7,
+    "gen_tok_per_s": 12.3,
+    "output_text": "Loading model... |\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b \b\n\n\u2584\u2584 \u2584\u2584\n\u2588\u2588 \u2588\u2588\n\u2588\u2588 \u2588\u2588  \u2580\u2580\u2588\u2584 \u2588\u2588\u2588\u2584\u2588\u2588\u2588\u2584  \u2580\u2580\u2588\u2584    \u2584\u2588\u2588\u2588\u2588 \u2588\u2588\u2588\u2588\u2584 \u2588\u2588\u2588\u2588\u2584\n\u2588\u2588 \u2588\u2588 \u2584\u2588\u2580\u2588\u2588 \u2588\u2588 \u2588\u2588 \u2588\u2588 \u2584\u2588\u2580\u2588\u2588    \u2588\u2588    \u2588\u2588 \u2588\u2588 \u2588\u2588 \u2588\u2588\n\u2588\u2588 \u2588\u2588 \u2580\u2588\u2584\u2588\u2588 \u2588\u2588 \u2588\u2588 \u2588\u2588 \u2580\u2588\u2584\u2588\u2588 \u2588\u2588 \u2580\u2588\u2588\u2588\u2588 \u2588\u2588\u2588\u2588\u2580 \u2588\u2588\u2588\u2588\u2580\n                                    \u2588\u2588    \u2588\u2588\n                                    \u2580\u2580    \u2580\u2580\n\nbuild      : b1-1579b02\nmodel      : /tmp/oc_gguf_90yni6cm/openclinician-e4b-wc-q4_k_m.gguf\nftype      : Q4_K - Medium\nmodalities : text\n\navailable commands:\n  /exit or Ctrl+C     stop or exit\n  /regen              regenerate the last response\n  /clear              clear the chat history\n  /read <file>        add a text file\n  /glob <pattern>     add text files using globbing pattern\n\n\n\n> <bos><|turn>system\nYou are OpenClinician, a careful offline clinical assistant. Provide concise differential diagnosis, urgent red flags, and recommended next steps.<turn|>\n<|turn>user\nA 58-year-old man presents with sudden painless monocular vision loss in his right eye lasting 45 minutes, history of atrial fibrillation and hypertension. What is your top differential and immediate triage action?<turn|>\n<|turn>model\n<|channel>thought\n<channel|>\n\n[Start thinking]\n\nHere's a thinking process to arrive at the suggested response:\n\n1.  **Analyze the Patient Presentation:**\n    *   Age: 58-year-old man.\n    *   Symptom: Sudden, painless, monocular vision loss (right eye).\n    *   Duration: 45 minutes (acute).\n    *   History: Atrial fibrillation (AFib), Hypertension (HTN).\n\n2.  **Identify the Core Problem:** Sudden, painless vision loss in the context of embolic risk (AFib) and vascular risk (HTN).\n\n3.  **Formulate the Differential Diagnosis (Differential Diagnosis):**\n    *   *Most likely/Urgent:* Amaurosis fugax (transient monocular vision loss) or more seriously, Central Retinal Artery Occlusion (CRAO).\n    *   *Other considerations:*\n        *   Retinal detachment (usually associated with flashes/floaters, but possible).\n        *   Opti",
+    "stderr_tail": ""
+  }
+}

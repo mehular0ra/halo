@@ -1,6 +1,6 @@
 # OpenClinician-26B-A4B (Stage 2b White Circle) — Offline Clinic Workstation Modelfile
 # Architecture: Gemma 4 26B-A4B MoE (25.2B total, 3.8B active/token, Apache-2.0; text-only GGUF export)
-# Quantization: Q4_K_M (~17 GB VRAM/RAM — fits a single 24 GB GPU or 32 GB Apple Silicon/Linux clinic workstation)
+# Quantization: Q4_K_M (15.643 GiB file, ~18-20 GB runtime RAM/VRAM — fits a single 24 GB GPU or 32 GB Apple Silicon/Linux clinic workstation)
 #
 # Usage:
 #   ollama create openclinician-26b -f projects/clinician_agent/deploy/Modelfile.26b

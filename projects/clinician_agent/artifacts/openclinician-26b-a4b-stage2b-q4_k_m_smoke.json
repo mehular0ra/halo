@@ -1,0 +1,20 @@
+{
+  "checkpoint_subdir": "merged-rl-stage2b-wc-v22",
+  "gguf_file": "openclinician-26b-a4b-stage2b-q4_k_m.gguf",
+  "quant_type": "Q4_K_M",
+  "llama_cpp_commit": "59b7165",
+  "size_bytes": 16796016384,
+  "size_gib": 15.643,
+  "sha256": "38d5eaf2a05e4b86dea7a077c89d1b490630b6e85680fdf20bfdef043644699f",
+  "conversion_elapsed_seconds": 282.99,
+  "smoke_test": {
+    "returncode": 0,
+    "elapsed_seconds": 68.66,
+    "prompt_tok_per_s": 9.9,
+    "gen_tok_per_s": 6.4,
+    "output_text": "Loading model... |\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b \b\n\n\u2584\u2584 \u2584\u2584\n\u2588\u2588 \u2588\u2588\n\u2588\u2588 \u2588\u2588  \u2580\u2580\u2588\u2584 \u2588\u2588\u2588\u2584\u2588\u2588\u2588\u2584  \u2580\u2580\u2588\u2584    \u2584\u2588\u2588\u2588\u2588 \u2588\u2588\u2588\u2588\u2584 \u2588\u2588\u2588\u2588\u2584\n\u2588\u2588 \u2588\u2588 \u2584\u2588\u2580\u2588\u2588 \u2588\u2588 \u2588\u2588 \u2588\u2588 \u2584\u2588\u2580\u2588\u2588    \u2588\u2588    \u2588\u2588 \u2588\u2588 \u2588\u2588 \u2588\u2588\n\u2588\u2588 \u2588\u2588 \u2580\u2588\u2584\u2588\u2588 \u2588\u2588 \u2588\u2588 \u2588\u2588 \u2580\u2588\u2584\u2588\u2588 \u2588\u2588 \u2580\u2588\u2588\u2588\u2588 \u2588\u2588\u2588\u2588\u2580 \u2588\u2588\u2588\u2588\u2580\n                                    \u2588\u2588    \u2588\u2588\n                                    \u2580\u2580    \u2580\u2580\n\nbuild      : b1-59b7165\nmodel      : /tmp/oc_gguf_stage_fxdb3_ah/openclinician-26b-a4b-stage2b-q4_k_m.gguf\nftype      : Q4_K - Medium\nmodalities : text\n\navailable commands:\n  /exit or Ctrl+C     stop or exit\n  /regen              regenerate the last response\n  /clear              clear the chat history\n  /read <file>        add a text file\n  /glob <pattern>     add text files using globbing pattern\n\n\n\n> A 62-year-old patient calls a rural clinic reporting sudden, painless complete vision loss in the right eye that started 20 minutes ago. Give concise urgent triage guidance in 3 bullet points.\n\n[Start thinking]\n\n*   Patient: 62-year-old.\n*   Symptom: Sudden, painless, complete vision loss in the right eye.\n*   Duration: 20 minutes ago.\n*   Setting: Rural clinic (implies limited immediate resources, need for referral/transfer).\n*   Goal: Concise urgent triage guidance in 3 bullet points.\n\n    *   Sudden, painless, complete vision loss is a classic presentation for **Central Retinal Artery Occlusion (CRAO)** or **Central Retinal Vein Occlusion (CRVO)**, or potentially **Retinal Detachment** (though usually accompanied by floaters/flashes) or **Giant Cell Arteritis (GCA)**.\n    *   *CRAO* is an ocular emergency (stroke of the eye) requiring immediate intervention to attempt reperfusion.\n    *   *GCA* is a medical emergency (risk of bilateral blindness).\n    *   *Retinal Detachment* is an emergency.\n    *   *Key takeaway:* This is a \"Red Flag\" symptom. The patient needs an immediate ophthalmology evaluation/ER.\n\n    *   *Point 1: Immediate Action/Disposition.* The patient needs to go to the Emergency Department (ED) or an ophthalmologist immediately. Do not wait.",
+    "stderr_tail": ""
+  },
+  "bucket_gguf_uri": "hf://buckets/mehularora2399/openclinician-halo-runs/gguf/openclinician-26b-a4b-stage2b-q4_k_m.gguf",
+  "bucket_smoke_uri": "hf://buckets/mehularora2399/openclinician-halo-runs/gguf/openclinician-26b-a4b-stage2b-q4_k_m_smoke.json"
+}
