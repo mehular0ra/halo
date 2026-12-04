@@ -832,51 +832,93 @@ modal deploy projects/clinician_agent/scripts/modal_serve.py</pre>
       }
     }
 
-    async function connectModal() {
+    async function connectModal({ maxWaitMs = 270000 } = {}) {
       const safeUrl = parseSafeEndpointUrl(urlInput.value);
       if (!safeUrl) {
         liveEndpoint = "";
         statusDot.className = "status-dot";
         statusText.textContent = "Modal: Invalid URL";
         document.getElementById("trace-status").textContent = "Endpoint URL must use https:// (or http://localhost). Showing verified local replay traces.";
-        return;
+        return false;
       }
       statusDot.className = "status-dot connecting";
       statusText.textContent = "Modal: Connecting...";
+      connectBtn.disabled = true;
+      const startedAt = Date.now();
+      let attempt = 0;
+      let lastErr = null;
+      const replayById = new Map(REPLAY_CASES.map((r) => [r.encounter_id, r.replay]));
+
       try {
-        const healthResp = await fetch(`${safeUrl}/health`);
-        if (!healthResp.ok) throw new Error(`HTTP ${healthResp.status}`);
-        const health = await healthResp.json();
-        const casesResp = await fetch(`${safeUrl}/api/cases`);
-        if (casesResp.ok) {
-          const data = await casesResp.json();
-          if (Array.isArray(data.cases) && data.cases.length > 0) {
-            activeCases = data.cases;
-            selectedCaseId = activeCases[0].encounter_id;
+        while (Date.now() - startedAt < maxWaitMs) {
+          attempt += 1;
+          const elapsedS = Math.round((Date.now() - startedAt) / 1000);
+          if (attempt > 1) {
+            statusText.textContent = `Modal: Warming H200 (${elapsedS}s)...`;
+            document.getElementById("trace-status").textContent =
+              `Modal H200 is cold-starting from scale-to-zero (~2–3 min first boot, ${elapsedS}s elapsed). Retrying automatically...`;
+          } else {
+            document.getElementById("trace-status").textContent =
+              "Connecting to Modal H200 endpoint (first cold wake after idle takes ~2–3 min; warm responses take ~6–9s)...";
+          }
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 45000);
+          try {
+            const healthResp = await fetch(`${safeUrl}/health`, { signal: controller.signal });
+            clearTimeout(timer);
+            if (!healthResp.ok) throw new Error(`HTTP ${healthResp.status}`);
+            const health = await healthResp.json();
+            const casesResp = await fetch(`${safeUrl}/api/cases`);
+            if (casesResp.ok) {
+              const data = await casesResp.json();
+              if (Array.isArray(data.cases) && data.cases.length > 0) {
+                activeCases = data.cases.map((c) =>
+                  replayById.has(c.encounter_id) ? { ...c, replay: replayById.get(c.encounter_id) } : c
+                );
+                if (!activeCases.some((c) => c.encounter_id === selectedCaseId)) {
+                  selectedCaseId = activeCases[0].encounter_id;
+                }
+              }
+            }
+            liveEndpoint = safeUrl;
+            statusDot.className = "status-dot online";
+            statusText.textContent = `Modal: Live (${health.cases_loaded || activeCases.length} cases)`;
+            renderCaseList();
+            renderSelectedCase();
+            return true;
+          } catch (err) {
+            clearTimeout(timer);
+            lastErr = err;
+            if (Date.now() - startedAt + 8000 >= maxWaitMs) break;
+            await new Promise((r) => setTimeout(r, 8000));
           }
         }
-        liveEndpoint = safeUrl;
-        statusDot.className = "status-dot online";
-        statusText.textContent = `Modal: Live (${health.cases_loaded || activeCases.length} cases)`;
-        renderCaseList();
-        renderSelectedCase();
+        throw lastErr || new Error("Timed out waiting for Modal H200 cold start");
       } catch (err) {
         liveEndpoint = "";
         statusDot.className = "status-dot";
         statusText.textContent = "Modal: Unreachable (Replay)";
         document.getElementById("trace-status").textContent = `Connection error: ${err.message}. Showing verified local replay traces.`;
+        return false;
+      } finally {
+        connectBtn.disabled = false;
       }
     }
 
     runLiveBtn.addEventListener("click", async () => {
       if (!liveEndpoint) {
-        document.getElementById("trace-status").textContent = "Enter and connect your deployed Modal URL above to run live H200 inference.";
-        urlInput.focus();
-        return;
+        runLiveBtn.disabled = true;
+        runLiveBtn.textContent = "Connecting H200...";
+        const ok = await connectModal();
+        if (!ok) {
+          runLiveBtn.disabled = false;
+          runLiveBtn.textContent = "Run Live on Modal H200";
+          return;
+        }
       }
       runLiveBtn.disabled = true;
       runLiveBtn.textContent = "Running on H200...";
-      document.getElementById("trace-status").textContent = "Executing multi-turn Gemma 4 consultation on Modal H200...";
+      document.getElementById("trace-status").textContent = "Executing multi-turn Gemma 4 consultation on Modal H200 (~8–10s warm)...";
       try {
         const resp = await fetch(`${liveEndpoint}/api/run-demo-case`, {
           method: "POST",
@@ -896,7 +938,7 @@ modal deploy projects/clinician_agent/scripts/modal_serve.py</pre>
       }
     });
 
-    connectBtn.addEventListener("click", connectModal);
+    connectBtn.addEventListener("click", () => connectModal());
     document.getElementById("status-toggle").addEventListener("click", () => {
       document.getElementById("consult").scrollIntoView({ behavior: "smooth" });
       urlInput.focus();
@@ -928,21 +970,29 @@ modal deploy projects/clinician_agent/scripts/modal_serve.py</pre>
       div.textContent = text;
       chatLog.appendChild(div);
       chatLog.scrollTop = chatLog.scrollHeight;
+      return div;
     }
 
     chatForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const text = chatInput.value.trim();
       if (!text) return;
-      if (!liveEndpoint) {
-        appendChat("assistant", "Please connect your deployed Modal H200 endpoint URL above first to run live chat.");
-        return;
-      }
       appendChat("user", text);
       chatHistory.push({ role: "user", content: text });
       chatInput.value = "";
       chatSend.disabled = true;
+      let pendingEl = null;
       try {
+        if (!liveEndpoint) {
+          pendingEl = appendChat("assistant", "Connecting to Modal H200 endpoint (cold start takes ~2–3 min if scaled to zero; warm replies take ~6–10s)...");
+          const ok = await connectModal();
+          if (!ok) {
+            chatHistory.pop();
+            pendingEl.textContent = "Could not reach Modal H200 endpoint. Check the endpoint URL above and try again.";
+            return;
+          }
+          pendingEl.textContent = "Connected to Modal H200. Generating clinical response...";
+        }
         const resp = await fetch(`${liveEndpoint}/api/chat`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -952,9 +1002,19 @@ modal deploy projects/clinician_agent/scripts/modal_serve.py</pre>
         const data = await resp.json();
         const reply = data.content || "(Empty response)";
         chatHistory.push({ role: "assistant", content: reply });
-        appendChat("assistant", reply);
+        if (pendingEl) {
+          pendingEl.textContent = reply;
+        } else {
+          appendChat("assistant", reply);
+        }
       } catch (err) {
-        appendChat("assistant", `Request error: ${err.message}`);
+        chatHistory.pop();
+        const msg = `Request error: ${err.message}`;
+        if (pendingEl) {
+          pendingEl.textContent = msg;
+        } else {
+          appendChat("assistant", msg);
+        }
       } finally {
         chatSend.disabled = false;
       }
