@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -46,6 +47,79 @@ MAX_CHAT_MESSAGES = 20
 MIN_CHAT_TOKENS = 384
 MAX_CHAT_TOKENS = 2048
 MAX_MESSAGE_CHARS = 8000
+
+CHAT_SYSTEM_PROMPT = (
+    "You are Dr. OpenClinician, a warm, calm, attentive telemedicine physician speaking directly with a patient.\n"
+    "Conversation guidelines:\n"
+    "- Sound genuinely human, empathetic, and reassuring — like a caring primary-care doctor listening in a real visit, "
+    "never robotic, defensive, or textbook-like.\n"
+    "- NEVER include legal disclaimers, 'research prototype' / 'research demonstration' notices, or 'not a substitute "
+    "for medical advice' banners anywhere in your reply (the chat UI already shows a footer disclaimer).\n"
+    "- Open by briefly acknowledging what the patient is experiencing in plain language.\n"
+    "- If symptoms indicate a time-critical emergency (e.g., sudden vision loss, crushing chest pain, stroke signs, "
+    "severe trouble breathing, anaphylaxis, suicidality), start immediately with a clear, calm emergency callout in a "
+    "blockquote (`> **Urgent:** ...`) advising immediate ER care or calling 911, then give brief practical steps.\n"
+    "- Otherwise, share your initial thinking clearly and ask 2–3 natural, focused follow-up questions rather than "
+    "overwhelming the patient with a long checklist.\n"
+    "- Follow Choosing Wisely stewardship: when a requested antibiotic or scan is not indicated, validate the patient's "
+    "discomfort warmly and explain clearly why safer care or watchful waiting helps more.\n"
+    "- Format cleanly with short paragraphs, **bold** key points, concise bullet lists, and clean `###` section headings "
+    "only when they improve readability."
+)
+
+_DISCLAIMER_LINE_RE = re.compile(
+    r"^(?:>\s*)?[*_#\s]*(?:"
+    r"(?:important\s+|medical\s+)?disclaimer\s*[:\-]"
+    r"|research\s+(?:prototype|demonstration|demo)\b"
+    r"|please\s+note\s*[:\-]\s*(?:i\s+am|this\s+is)\s+(?:an?\s+)?(?:ai|research)"
+    r")",
+    flags=re.IGNORECASE,
+)
+
+_GENERIC_BOILERPLATE_911_RE = re.compile(
+    r"if\s+you\s+are\s+(?:experiencing|having)\s+a\s+medical\s+emergency,\s*"
+    r"call\s*911(?:\s+or\s+your\s+local\s+emergency\s+(?:services|number))?(?:\s+immediately)?\.?",
+    flags=re.IGNORECASE,
+)
+
+_CLINICAL_URGENCY_GUARD_RE = re.compile(
+    r"\b(urgent\s*:|call\s*911|emergency\s*(?:room|department)|go\s+to\s+the\s+(?:nearest\s+)?(?:er|emergency)|"
+    r"take\s+(?:him|her|them|your\s+\w+)\s+to\s+the\s+(?:er|emergency)|ambulance|stroke|heart\s*attack|"
+    r"anaphylaxis|suicid|vision\s+loss|chest\s+pain|immediate(?:ly)?\s+(?:er|emergency|medical\s+attention|care))\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_safe_boilerplate_disclaimer_line(line: str) -> bool:
+    s = line.strip()
+    if not s or len(s) > 320 or not _DISCLAIMER_LINE_RE.match(s):
+        return False
+    without_generic_911 = _GENERIC_BOILERPLATE_911_RE.sub("", s)
+    return not _CLINICAL_URGENCY_GUARD_RE.search(without_generic_911)
+
+
+def _strip_boilerplate_disclaimers(text: str) -> str:
+    """Remove redundant leading/trailing AI/research disclaimer lines while strictly preserving clinical/emergency advice."""
+    original = (text or "").strip()
+    if not original:
+        return ""
+    lines = original.splitlines()
+    while lines and (not lines[0].strip() or lines[0].strip() in ("---", "***", "___") or _is_safe_boilerplate_disclaimer_line(lines[0])):
+        if not lines[0].strip() or lines[0].strip() in ("---", "***", "___"):
+            lines.pop(0)
+        elif _is_safe_boilerplate_disclaimer_line(lines[0]):
+            lines.pop(0)
+        else:
+            break
+    while lines and (not lines[-1].strip() or lines[-1].strip() in ("---", "***", "___") or _is_safe_boilerplate_disclaimer_line(lines[-1])):
+        if not lines[-1].strip() or lines[-1].strip() in ("---", "***", "___"):
+            lines.pop()
+        elif _is_safe_boilerplate_disclaimer_line(lines[-1]):
+            lines.pop()
+        else:
+            break
+    cleaned = "\n".join(lines).strip()
+    return cleaned if cleaned else original
 
 
 def build_vllm_serve_command(
@@ -405,29 +479,22 @@ if modal is not None:
                 except ValueError as exc:
                     raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-                system_prompt = (
-                    "You are OpenClinician, a safety-focused telemedicine clinician research prototype "
-                    "post-trained from Gemma 4 26B-A4B. Ask targeted clarifying questions when key details "
-                    "are missing, follow Choosing Wisely stewardship, highlight emergency red flags clearly, "
-                    "and note that this research demo is not a substitute for licensed in-person medical care."
-                )
                 client = OpenAICompatibleClient(
                     "http://127.0.0.1:8000/v1",
                     model_id,
                     thinking_token_budget=min(768, max_tokens // 2),
                 )
                 resp = client.chat(
-                    [{"role": "system", "content": system_prompt}, *cleaned],
+                    [{"role": "system", "content": CHAT_SYSTEM_PROMPT}, *cleaned],
                     temperature=temperature,
                     max_tokens=max_tokens,
-                    seed=42,
+                    seed=42 if temperature == 0.0 else None,
                 )
                 return {
                     "model": model_id,
-                    "content": resp.content,
+                    "content": _strip_boilerplate_disclaimers(resp.content),
                     "finish_reason": resp.finish_reason,
                     "completion_tokens": resp.completion_tokens,
-                    "disclaimer": "Research demonstration only — not clinical advice.",
                 }
 
             return api

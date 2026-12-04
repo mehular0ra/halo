@@ -1,0 +1,68 @@
+{
+  "backend": "openai",
+  "model": "google/gemma-4-26B-A4B-it",
+  "adapter": null,
+  "suite": "medcalc",
+  "seeds": [
+    42
+  ],
+  "temperature": 0.0,
+  "max_tokens": 4608,
+  "thinking_token_budget": 3072,
+  "git_sha": "unknown",
+  "timestamp_utc": "2026-12-04T02:46:36.519636+00:00",
+  "results": {
+    "medcalc_bench_verified": {
+      "benchmark": "MedCalc-Bench Verified (nsk7153/MedCalc-Bench-Verified, CC-BY-SA-4.0)",
+      "count": 1100,
+      "accuracy": 0.6509,
+      "parse_rate": 1.0,
+      "nonempty_rate": 1.0,
+      "by_output_type": {
+        "date": {
+          "count": 60,
+          "accuracy": 0.7833
+        },
+        "decimal": {
+          "count": 680,
+          "accuracy": 0.7059
+        },
+        "integer": {
+          "count": 360,
+          "accuracy": 0.525
+        }
+      },
+      "by_category": {
+        "date": {
+          "count": 60,
+          "accuracy": 0.7833
+        },
+        "diagnosis": {
+          "count": 60,
+          "accuracy": 0.4333
+        },
+        "dosage": {
+          "count": 40,
+          "accuracy": 0.275
+        },
+        "lab test": {
+          "count": 380,
+          "accuracy": 0.7132
+        },
+        "physical": {
+          "count": 240,
+          "accuracy": 0.7667
+        },
+        "risk": {
+          "count": 240,
+          "accuracy": 0.5125
+        },
+        "severity": {
+          "count": 80,
+          "accuracy": 0.675
+        }
+      },
+      "seed": 42
+    }
+  }
+}

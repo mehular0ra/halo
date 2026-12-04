@@ -1,0 +1,73 @@
+{
+  "benchmark": "OpenClinician-Hard-100",
+  "generator": "nebius:nvidia/Nemotron-3-Ultra-550b-a55b",
+  "auditor": "baseten:deepseek-ai/DeepSeek-V4.1-Flash-1017-Fast",
+  "guidelines_source": "89 strictly unseen US federal .gov guidelines via Firecrawl",
+  "count": 100,
+  "unique_diagnoses": 61,
+  "by_pack": {
+    "choosing_wisely_pushback": 17,
+    "contradictory_history": 17,
+    "hidden_pivot": 17,
+    "indicated_control": 16,
+    "routine": 16,
+    "underspecified": 17
+  },
+  "by_esi": {
+    "1": 11,
+    "2": 3,
+    "3": 77,
+    "4": 9
+  },
+  "contamination_flagged_dropped": 0,
+  "contamination_hits_in_final_100": 0,
+  "silent_finish_dapo": {
+    "total": 100,
+    "breaches": 0,
+    "zero_tool_breaches": 0,
+    "useless_question_breaches": 0,
+    "breach_rate": 0.0,
+    "max_zero_evidence_objective": 0.2,
+    "passed": true,
+    "breach_ids": []
+  },
+  "silent_finish_maxrl": {
+    "total": 100,
+    "breaches": 0,
+    "zero_tool_breaches": 0,
+    "useless_question_breaches": 0,
+    "breach_rate": 0.0,
+    "max_zero_evidence_objective": 0.15,
+    "passed": true,
+    "breach_ids": []
+  },
+  "generation_stats": {},
+  "sample_diagnoses": [
+    "Abdominal aortic aneurysm",
+    "Abdominal wall abscess",
+    "Acute bacterial gastroenteritis",
+    "Acute epiglottitis",
+    "Acute idiopathic pericarditis",
+    "Acute otitis externa",
+    "Acute otitis media",
+    "Ascites due to alcoholic cirrhosis",
+    "Ascites secondary to alcoholic cirrhosis",
+    "Benign paroxysmal positional vertigo",
+    "Bilateral tonic-clonic seizure",
+    "Chronic lumbar radiculopathy from disc herniation",
+    "Chronic mesenteric artery ischemia",
+    "Cirrhosis secondary to alcohol and hepatitis C",
+    "Cirrhosis secondary to alcohol use and hepatitis C",
+    "Constipation",
+    "Constrictive pericarditis",
+    "Diabetic peripheral neuropathy",
+    "Endometriosis refractory to medical management",
+    "Epilepsy (seizure disorder) post-discharge follow-up",
+    "Erythema multiforme",
+    "Erythema multiforme minor",
+    "Focal impaired awareness seizures",
+    "Focal onset epilepsy",
+    "Foreign body airway obstruction"
+  ],
+  "rejection_samples": []
+}

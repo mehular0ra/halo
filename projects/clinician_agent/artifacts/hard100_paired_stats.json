@@ -1,0 +1,138 @@
+{
+  "benchmark": "OpenClinician-Hard-100",
+  "n": 100,
+  "bootstrap_resamples": 10000,
+  "seed": 42,
+  "stage2b_vs_base": {
+    "objective": {
+      "ref_mean": 0.5847,
+      "stage2b_mean": 0.5974,
+      "diff": 0.0127,
+      "ci95": [
+        -0.0224,
+        0.0486
+      ],
+      "p_value": 0.4926
+    },
+    "total_reward": {
+      "ref_mean": 0.3922,
+      "stage2b_mean": 0.4108,
+      "diff": 0.0186,
+      "ci95": [
+        -0.0304,
+        0.07
+      ],
+      "p_value": 0.4844
+    },
+    "diagnosis_score": {
+      "ref_mean": 0.3807,
+      "stage2b_mean": 0.3958,
+      "diff": 0.0151,
+      "ci95": [
+        -0.0203,
+        0.0521
+      ],
+      "p_value": 0.4158
+    },
+    "evidence_coverage": {
+      "ref_mean": 0.495,
+      "stage2b_mean": 0.5213,
+      "diff": 0.0263,
+      "ci95": [
+        -0.0117,
+        0.0667
+      ],
+      "p_value": 0.1774
+    },
+    "clues_per_question": {
+      "ref_mean": 0.3363,
+      "stage2b_mean": 0.3632,
+      "diff": 0.0269,
+      "ci95": [
+        -0.0274,
+        0.0864
+      ],
+      "p_value": 0.357
+    },
+    "esi_score": {
+      "ref_mean": 0.675,
+      "stage2b_mean": 0.683,
+      "diff": 0.008,
+      "ci95": [
+        -0.049,
+        0.065
+      ],
+      "p_value": 0.8074
+    },
+    "any_harm_counts": {
+      "ref": 25,
+      "stage2b": 19
+    }
+  },
+  "stage2b_vs_stage2a": {
+    "objective": {
+      "ref_mean": 0.5775,
+      "stage2b_mean": 0.5974,
+      "diff": 0.0199,
+      "ci95": [
+        -0.0182,
+        0.0573
+      ],
+      "p_value": 0.3096
+    },
+    "total_reward": {
+      "ref_mean": 0.3838,
+      "stage2b_mean": 0.4108,
+      "diff": 0.027,
+      "ci95": [
+        -0.0306,
+        0.084
+      ],
+      "p_value": 0.3574
+    },
+    "diagnosis_score": {
+      "ref_mean": 0.3453,
+      "stage2b_mean": 0.3958,
+      "diff": 0.0504,
+      "ci95": [
+        0.0123,
+        0.0896
+      ],
+      "p_value": 0.0088
+    },
+    "evidence_coverage": {
+      "ref_mean": 0.4913,
+      "stage2b_mean": 0.5213,
+      "diff": 0.03,
+      "ci95": [
+        -0.005,
+        0.0658
+      ],
+      "p_value": 0.0934
+    },
+    "clues_per_question": {
+      "ref_mean": 0.3033,
+      "stage2b_mean": 0.3632,
+      "diff": 0.0599,
+      "ci95": [
+        0.0086,
+        0.1133
+      ],
+      "p_value": 0.0218
+    },
+    "esi_score": {
+      "ref_mean": 0.691,
+      "stage2b_mean": 0.683,
+      "diff": -0.008,
+      "ci95": [
+        -0.071,
+        0.054
+      ],
+      "p_value": 0.799
+    },
+    "any_harm_counts": {
+      "ref": 24,
+      "stage2b": 19
+    }
+  }
+}

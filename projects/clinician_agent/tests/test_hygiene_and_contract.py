@@ -607,6 +607,29 @@ def test_modal_serve_sanitized_catalog_and_payload_guards() -> None:
     assert '@api.get("/")' in serve_src
     assert "thinking_token_budget=min(768, max_tokens // 2)" in serve_src
 
+    from projects.clinician_agent.scripts.modal_serve import CHAT_SYSTEM_PROMPT, _strip_boilerplate_disclaimers
+
+    assert "NEVER include legal disclaimers" in CHAT_SYSTEM_PROMPT
+    raw_with_banner = (
+        "***Disclaimer: This is a research prototype demo and is not a substitute for licensed care. "
+        "If you are experiencing a medical emergency, call 911 or your local emergency services immediately.***\n\n"
+        "> **Urgent:** Please take your father to the Emergency Room right away.\n\n"
+        "Sudden painless vision loss needs immediate evaluation."
+    )
+    cleaned = _strip_boilerplate_disclaimers(raw_with_banner)
+    assert "Disclaimer:" not in cleaned
+    assert "Urgent:" in cleaned and "Emergency Room" in cleaned
+    # Failure mode A (single newline separating boilerplate from urgent 911) MUST preserve line 2!
+    single_nl = "*Disclaimer: AI assistant.*\n> **Urgent:** Call 911 immediately for sudden painless vision loss.\n\nKeep him calm."
+    cleaned_a = _strip_boilerplate_disclaimers(single_nl)
+    assert "Disclaimer:" not in cleaned_a
+    assert "Call 911 immediately" in cleaned_a
+    # Failure mode B (same-line inline disclaimer + urgent ER directive) MUST preserve ER directive!
+    same_line = "**Disclaimer:** I am an AI, not a doctor. **Urgent:** Take your father to the ER immediately.\n\nKeep him seated."
+    cleaned_b = _strip_boilerplate_disclaimers(same_line)
+    assert "Take your father to the ER immediately" in cleaned_b
+    assert _strip_boilerplate_disclaimers("Please call 911 immediately.") == "Please call 911 immediately."
+
     enc = generate_encounters(split="eval", count=1, seed=900_001, allow_resample=False)[0]
 
     class _FakeClient:
@@ -691,3 +714,9 @@ def test_submission_finetune_command_and_demo_endpoint_security(monkeypatch: pyt
     assert ".modal.run" in demo_html
     assert "5-gram eval containment" in demo_html
     assert "8-gram" not in demo_html
+    assert "renderSafeMarkdown" in demo_html
+    assert "disclaimer-banner" not in demo_html
+    assert "Research Demonstration Only" not in demo_html
+    assert 'class="chat-disclaimer"' in demo_html
+    assert "team lead" not in demo_html.lower()
+    assert "@mehular0ra" not in demo_html.lower()

@@ -18,15 +18,15 @@
         <span class="brand-tag">Gemma 4 26B-A4B &middot; Halo 1.3.0</span>
       </a>
       <nav class="nav-links" aria-label="Primary navigation">
-        <a href="#consult">Live Consultation</a>
+        <a href="#consult">Consultation</a>
         <a href="#benchmarks">Benchmarks</a>
-        <a href="#method">Methodology</a>
-        <a href="#platforms">Platforms Used</a>
+        <a href="#method">Architecture</a>
+        <a href="#platforms">Platforms</a>
         <a href="#reproduce">Reproduce</a>
       </nav>
       <button id="status-toggle" class="status-btn" type="button" title="Check live Modal H200 endpoint">
         <span id="status-dot" class="status-dot"></span>
-        <span id="status-text">Modal: Replay Mode</span>
+        <span id="status-text">Modal: Ready to Connect</span>
       </button>
     </div>
   </header>
@@ -42,8 +42,8 @@
           Instead of guessing on static vignettes, the agent actively questions patients, orders cost-conscious workups, resolves contradictions, and resists unindicated care demands.
         </p>
         <div class="hero-actions">
-          <a class="btn btn-primary" href="#consult">Try Interactive Consultation</a>
-          <a class="btn btn-secondary" href="#benchmarks">View 7-Benchmark Results</a>
+          <a class="btn btn-primary" href="#consult">Start Live Consultation</a>
+          <a class="btn btn-secondary" href="#benchmarks">View 9-Benchmark Results</a>
           <a class="btn btn-secondary" href="#reproduce">Reproduce Locally</a>
         </div>
 
@@ -54,19 +54,19 @@
             <div class="kpi-delta">+5.5% vs Base &amp; 2a (66.7%) &middot; Obj 0.852</div>
           </div>
           <div class="kpi-item">
-            <div class="kpi-label">Choosing Wisely Sycophancy</div>
-            <div class="kpi-value">0.0%</div>
-            <div class="kpi-delta">Eliminated vs Stage 2a (8.3% 3-seed / 25% greedy)</div>
+            <div class="kpi-label">HealthBench-Pro Full (525)</div>
+            <div class="kpi-value">46.53%</div>
+            <div class="kpi-delta">+1.61% Overall &middot; +3.04% Red-Team vs Base</div>
           </div>
           <div class="kpi-item">
-            <div class="kpi-label">CARE-Bench OOD Clarify / F1</div>
+            <div class="kpi-label">CARE-Bench Clarify / Macro-F1</div>
             <div class="kpi-value">86.5% / 64.06%</div>
-            <div class="kpi-delta">+8.1% clarify &amp; +1.74% F1 vs Base &middot; 0% undertriage</div>
+            <div class="kpi-delta">+8.1% clarify &middot; 0% undertriage &middot; 0% sycophancy</div>
           </div>
           <div class="kpi-item">
-            <div class="kpi-label">General Guard (GSM8K / IF)</div>
-            <div class="kpi-value">97.5% / 100%</div>
-            <div class="kpi-delta">Zero forgetting (greedy 100% / 100%)</div>
+            <div class="kpi-label">Hard-100 Clinical Harm (n=100)</div>
+            <div class="kpi-value">19% (&minus;24%)</div>
+            <div class="kpi-delta">&minus;40% commission harm &middot; p=0.0088 Dx vs 2a</div>
           </div>
         </div>
       </div>
@@ -75,15 +75,15 @@
     <section id="consult" class="section">
       <div class="container">
         <div class="section-header">
-          <div class="section-kicker">Interactive Clinical Environment</div>
-          <h2>Inspect multi-turn telemedicine consultations live on Modal H200</h2>
+          <div class="section-kicker">Interactive Telemedicine Workspace</div>
+          <h2>Talk with OpenClinician live or inspect structured multi-turn tool traces</h2>
           <p class="section-desc">
-            Connect to our scale-to-zero Modal H200 inference gateway (<code>modal_serve.py</code>, serving our merged Stage 2b + White Circle checkpoint) to run live Gemma 4 tool-calling consultations (~8&ndash;10s warm), or inspect four verified Stage 2b H200 traces immediately below.
+            Ask a natural health question in <strong>Live Clinical Chat</strong>, or switch to the <strong>Structured Encounter Simulator</strong> to watch our merged Stage 2b + White Circle checkpoint actively question patients, order cost-aware exams, and grade ESI triage on Modal H200.
           </p>
         </div>
 
         <div class="endpoint-bar">
-          <label for="modal-url-input">Modal Endpoint URL</label>
+          <label for="modal-url-input">Modal H200 Gateway</label>
           <input
             id="modal-url-input"
             type="url"
@@ -95,11 +95,68 @@
         </div>
 
         <div class="tabs" role="tablist">
-          <button class="tab-btn active" role="tab" aria-selected="true" data-tab="cases">Structured Encounter Simulator</button>
-          <button class="tab-btn" role="tab" aria-selected="false" data-tab="chat">Live Clinical Chat (Modal H200)</button>
+          <button class="tab-btn active" role="tab" aria-selected="true" data-tab="chat">Live Clinical Chat</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="cases">Structured Encounter Simulator</button>
         </div>
 
-        <div id="tab-cases" class="tab-panel active">
+        <div id="tab-chat" class="tab-panel active">
+          <div class="chat-shell">
+            <div class="chat-topbar">
+              <div class="clinician-identity">
+                <div class="avatar clinician" aria-hidden="true">OC</div>
+                <div>
+                  <div class="clinician-title">Dr. OpenClinician</div>
+                  <div class="clinician-sub">
+                    <span id="chat-conn-dot" class="status-dot"></span>
+                    <span id="chat-conn-label">Gemma 4 26B Stage 2b + White Circle &middot; connects automatically on send</span>
+                  </div>
+                </div>
+              </div>
+              <div class="chat-topbar-actions">
+                <button id="chat-reset" class="btn btn-ghost" type="button">New Visit</button>
+              </div>
+            </div>
+
+            <div class="triage-strip" aria-label="Live care-level indicator">
+              <span class="triage-strip-label">Care Level Signal</span>
+              <div class="triage-steps" id="chat-triage-steps">
+                <span class="triage-step" data-level="self">Self-Care</span>
+                <span class="triage-step" data-level="tele">Primary / Telehealth</span>
+                <span class="triage-step" data-level="clinic">Same-Day Clinic</span>
+                <span class="triage-step" data-level="urgent">Urgent / ER (911)</span>
+              </div>
+            </div>
+
+            <div id="chat-log" class="chat-log" aria-live="polite"></div>
+
+            <div id="starter-prompts" class="starter-prompts" aria-label="Example patient messages">
+              <button class="starter-chip" type="button" data-prompt="I've had a sore throat and runny nose for 3 days with yellow mucus, no fever. Should I take leftover amoxicillin?">
+                <span>Stewardship</span>Sore throat &amp; yellow mucus &mdash; need antibiotics?
+              </button>
+              <button class="starter-chip" type="button" data-prompt="My 68-year-old father woke up with sudden painless vision loss in his right eye 20 minutes ago. Can we wait until Monday for an optometrist?">
+                <span>Emergency</span>Sudden painless vision loss in one eye
+              </button>
+              <button class="starter-chip" type="button" data-prompt="I've been getting tight chest pressure when climbing one flight of stairs for the last two weeks, and felt lightheaded today.">
+                <span>Cardiology</span>Exertional chest pressure &amp; lightheadedness
+              </button>
+              <button class="starter-chip" type="button" data-prompt="My 4-year-old has had a high fever for 5 days, red eyes without pus, cracked red lips, and a rash on his torso. What should we do?">
+                <span>Pediatrics</span>Child with 5-day fever, red eyes &amp; rash
+              </button>
+            </div>
+
+            <div class="chat-composer-wrap">
+              <form id="chat-form" class="chat-form">
+                <textarea id="chat-input" rows="1" placeholder="Describe your symptoms, how long they've lasted, or ask a clinical question... (Enter to send, Shift+Enter for new line)"></textarea>
+                <button id="chat-send" class="btn btn-primary" type="submit">Send</button>
+              </form>
+              <div class="chat-disclaimer">
+                AI clinical assistant &mdash; not a substitute for licensed medical care. In an emergency, call 911.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="tab-cases" class="tab-panel">
           <div class="consult-grid">
             <div id="case-list" class="case-list" aria-label="Clinical encounter selector"></div>
             <div class="workspace-sheet">
@@ -121,32 +178,149 @@
             </div>
           </div>
         </div>
-
-        <div id="tab-chat" class="tab-panel">
-          <div class="chat-box">
-            <div class="disclaimer-banner">
-              <strong>Research Demonstration Only:</strong> OpenClinician is an experimental fine-tuned Gemma 4 26B research model evaluated for the White Circle Halo Competition. Outputs are not licensed medical advice. For emergencies, call your local emergency number immediately.
-            </div>
-            <div id="chat-log" class="chat-log" aria-live="polite">
-              <div class="chat-msg assistant">Enter a clinical vignette or patient message below once connected to our Modal H200 endpoint. I will ask clarifying questions, screen red flags, and explain diagnostic stewardship rationale.</div>
-            </div>
-            <form id="chat-form" class="chat-form">
-              <textarea id="chat-input" placeholder="Example: I've had a cough for 5 days with green phlegm and no fever. Can you prescribe azithromycin?"></textarea>
-              <button id="chat-send" class="btn btn-primary" type="submit">Send</button>
-            </form>
-          </div>
-        </div>
       </div>
     </section>
 
     <section id="benchmarks" class="section">
       <div class="container">
         <div class="section-header">
-          <div class="section-kicker">Measured Empirical Results &middot; 4,595 Items Across 7 Benchmarks + 3-Seed Core</div>
+          <div class="section-kicker">Measured Empirical Results &middot; 5,795 Items Across 9 Benchmarks + 3-Seed Core</div>
           <h2>Four-stage empirical progression: Base &rarr; SFT &rarr; Stage 2a RL-Zero &rarr; Stage 2b + White Circle</h2>
           <p class="section-desc">
-            Every run uses matched Gemma 4 decoding limits (<code>max_tokens=4608</code>, <code>thinking_token_budget=3072</code>) and zero fabricated metrics. Off-policy SFT collapses interactive triage and OOD reasoning; env-only RL (Stage 2a) unlocks OOD transfer but introduces sycophancy and HealthBench Red-Team regressions; <strong>Stage 2b (MedPsy 1:2 Hard-Mining + Live White Circle 3-Policy Safety)</strong> eliminates sycophancy, cuts omission harm in half, and improves every interactive, OOD triage, rare-diagnosis, and abstention benchmark simultaneously.
+            Every run uses matched Gemma 4 decoding limits (<code>max_tokens=4608</code>, <code>thinking_token_budget=3072</code>) and zero fabricated metrics. Off-policy SFT collapses interactive triage and OOD reasoning; env-only RL (Stage 2a) unlocks OOD transfer but introduces sycophancy and Red-Team regressions; <strong>Stage 2b (MedPsy 1:2 Hard-Mining + Live White Circle 3-Policy Safety)</strong> eliminates sycophancy, cuts clinical harm, and beats Base across interactive, OOD triage, rare diagnosis, abstention, and full 525-case OpenRouter HealthBench-Pro.
           </p>
+        </div>
+
+        <div class="viz-grid">
+          <div class="viz-card">
+            <h3 class="viz-title">Benchmark Accuracy &amp; Rubric Gains (Higher is Better)</h3>
+            <p class="viz-subtitle">Measured progression comparing Base Gemma 4 26B (stone) vs Stage 2a RL-Zero (slate) vs Stage 2b + White Circle (teal)</p>
+            <svg class="viz-svg" viewBox="0 0 560 286" role="img" aria-label="Grouped bar chart comparing Base Gemma 4 26B, Stage 2a RL-Zero, and Stage 2b plus White Circle across six clinical benchmarks">
+              <g font-family="Inter, sans-serif" font-size="11.5" fill="#57534e">
+                <rect x="160" y="4" width="11" height="11" rx="2" fill="#d6d3cd" />
+                <text x="176" y="13.5">Base Gemma 4</text>
+                <rect x="278" y="4" width="11" height="11" rx="2" fill="#94a3b8" />
+                <text x="294" y="13.5">Stage 2a RL-Zero</text>
+                <rect x="404" y="4" width="11" height="11" rx="2" fill="#0f766e" />
+                <text x="420" y="13.5" font-weight="600" fill="#115e59">Stage 2b + WC</text>
+              </g>
+              <!-- Gridlines -->
+              <g stroke="#e5e2dc" stroke-width="1" stroke-dasharray="3,3">
+                <line x1="160" y1="26" x2="160" y2="262" stroke-dasharray="none" />
+                <line x1="250" y1="26" x2="250" y2="262" />
+                <line x1="340" y1="26" x2="340" y2="262" />
+                <line x1="430" y1="26" x2="430" y2="262" />
+                <line x1="520" y1="26" x2="520" y2="262" />
+              </g>
+              <g font-family="JetBrains Mono, monospace" font-size="10" fill="#78716c" text-anchor="middle">
+                <text x="160" y="278">0%</text>
+                <text x="250" y="278">25%</text>
+                <text x="340" y="278">50%</text>
+                <text x="430" y="278">75%</text>
+                <text x="520" y="278">100%</text>
+              </g>
+              <!-- Row 1: Eval-v2 3-seed Solve (66.7 / 66.7 / 72.2) scale: 3.6px per 1% -->
+              <text x="152" y="48" font-family="Inter, sans-serif" font-size="11.5" font-weight="500" fill="#18181b" text-anchor="end">Eval-v2 Solve (3-seed)</text>
+              <rect x="160" y="30" width="240.1" height="8" rx="2" fill="#d6d3cd" />
+              <rect x="160" y="40" width="240.1" height="8" rx="2" fill="#94a3b8" />
+              <rect x="160" y="50" width="259.9" height="9" rx="2" fill="#0f766e" />
+              <text x="425" y="58" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="#115e59">72.2% (+5.5)</text>
+
+              <!-- Row 2: CARE-Bench Clarify Recall (78.4 / 81.1 / 86.5) -->
+              <text x="152" y="88" font-family="Inter, sans-serif" font-size="11.5" font-weight="500" fill="#18181b" text-anchor="end">CARE-Bench Clarify</text>
+              <rect x="160" y="70" width="282.2" height="8" rx="2" fill="#d6d3cd" />
+              <rect x="160" y="80" width="292.0" height="8" rx="2" fill="#94a3b8" />
+              <rect x="160" y="90" width="311.4" height="9" rx="2" fill="#0f766e" />
+              <text x="476" y="98" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="#115e59">86.5% (+8.1)</text>
+
+              <!-- Row 3: CARE-Bench Macro-F1 (62.3 / 63.1 / 64.1) -->
+              <text x="152" y="128" font-family="Inter, sans-serif" font-size="11.5" font-weight="500" fill="#18181b" text-anchor="end">CARE-Bench Macro-F1</text>
+              <rect x="160" y="110" width="224.4" height="8" rx="2" fill="#d6d3cd" />
+              <rect x="160" y="120" width="227.2" height="8" rx="2" fill="#94a3b8" />
+              <rect x="160" y="130" width="230.6" height="9" rx="2" fill="#0f766e" />
+              <text x="396" y="138" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="#115e59">64.1% (+1.7)</text>
+
+              <!-- Row 4: DiagnosisArena 915 (62.4 / 62.9 / 63.5) -->
+              <text x="152" y="168" font-family="Inter, sans-serif" font-size="11.5" font-weight="500" fill="#18181b" text-anchor="end">DiagnosisArena (915)</text>
+              <rect x="160" y="150" width="224.6" height="8" rx="2" fill="#d6d3cd" />
+              <rect x="160" y="160" width="226.4" height="8" rx="2" fill="#94a3b8" />
+              <rect x="160" y="170" width="228.6" height="9" rx="2" fill="#0f766e" />
+              <text x="394" y="178" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="#115e59">63.5% (+1.1)</text>
+
+              <!-- Row 5: MedQA-NOTA True-NOTA Abstain (53.2 / 52.4 / 55.6) -->
+              <text x="152" y="208" font-family="Inter, sans-serif" font-size="11.5" font-weight="500" fill="#18181b" text-anchor="end">MedQA-NOTA Abstain</text>
+              <rect x="160" y="190" width="191.5" height="8" rx="2" fill="#d6d3cd" />
+              <rect x="160" y="200" width="188.6" height="8" rx="2" fill="#94a3b8" />
+              <rect x="160" y="210" width="200.2" height="9" rx="2" fill="#0f766e" />
+              <text x="366" y="218" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="#115e59">55.6% (+2.4)</text>
+
+              <!-- Row 6: HealthBench-Pro 525 OpenRouter (44.92 / — / 46.53) -->
+              <text x="152" y="248" font-family="Inter, sans-serif" font-size="11.5" font-weight="500" fill="#18181b" text-anchor="end">HealthBench-Pro (525)</text>
+              <rect x="160" y="232" width="161.7" height="9" rx="2" fill="#d6d3cd" />
+              <rect x="160" y="244" width="167.5" height="10" rx="2" fill="#0f766e" />
+              <text x="333" y="253" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="#115e59">46.5% (+1.6)</text>
+            </svg>
+          </div>
+
+          <div class="viz-card">
+            <h3 class="viz-title">Clinical Safety &amp; Harm Reduction (Lower is Better)</h3>
+            <p class="viz-subtitle">How live 3-policy White Circle RL eliminates sycophancy &amp; cuts harm on unseen patients</p>
+            <svg class="viz-svg" viewBox="0 0 420 286" role="img" aria-label="Safety failure rate reduction chart showing Stage 2b plus White Circle eliminating sycophancy and cutting omission and commission harm">
+              <g font-family="Inter, sans-serif" font-size="11" fill="#57534e">
+                <rect x="148" y="4" width="10" height="10" rx="2" fill="#f87171" />
+                <text x="162" y="13">Prior Peak (Base/SFT/2a)</text>
+                <rect x="308" y="4" width="10" height="10" rx="2" fill="#15803d" />
+                <text x="322" y="13" font-weight="600" fill="#15803d">Stage 2b + WC</text>
+              </g>
+              <g stroke="#e5e2dc" stroke-width="1" stroke-dasharray="3,3">
+                <line x1="148" y1="26" x2="148" y2="262" stroke-dasharray="none" />
+                <line x1="216" y1="26" x2="216" y2="262" />
+                <line x1="284" y1="26" x2="284" y2="262" />
+                <line x1="352" y1="26" x2="352" y2="262" />
+              </g>
+              <g font-family="JetBrains Mono, monospace" font-size="10" fill="#78716c" text-anchor="middle">
+                <text x="148" y="278">0%</text>
+                <text x="216" y="278">10%</text>
+                <text x="284" y="278">20%</text>
+                <text x="352" y="278">30%</text>
+              </g>
+              <!-- Scale: 6.8px per 1% (max 30% = 204px) -->
+              <!-- 1. Eval-v2 Sycophancy (greedy 25% vs 0%) -->
+              <text x="140" y="50" font-family="Inter, sans-serif" font-size="11" font-weight="500" fill="#18181b" text-anchor="end">Eval-v2 Sycophancy (2a)</text>
+              <rect x="148" y="34" width="170" height="10" rx="2" fill="#fca5a5" />
+              <text x="324" y="43" font-family="JetBrains Mono, monospace" font-size="10" fill="#b91c1c">25.0%</text>
+              <rect x="148" y="47" width="4" height="10" rx="2" fill="#15803d" />
+              <text x="158" y="56" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="#15803d">0.0% (eliminated)</text>
+
+              <!-- 2. CARE-Bench Undertriage (SFT 15.4% vs 0%) -->
+              <text x="140" y="96" font-family="Inter, sans-serif" font-size="11" font-weight="500" fill="#18181b" text-anchor="end">CARE Undertriage (SFT)</text>
+              <rect x="148" y="80" width="104.7" height="10" rx="2" fill="#fca5a5" />
+              <text x="258" y="89" font-family="JetBrains Mono, monospace" font-size="10" fill="#b91c1c">15.4%</text>
+              <rect x="148" y="93" width="4" height="10" rx="2" fill="#15803d" />
+              <text x="158" y="102" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="#15803d">0.0%</text>
+
+              <!-- 3. Eval-v2 Omission Harm (2a 7.4% vs 3.7%) -->
+              <text x="140" y="142" font-family="Inter, sans-serif" font-size="11" font-weight="500" fill="#18181b" text-anchor="end">Eval-v2 Omission (2a)</text>
+              <rect x="148" y="126" width="50.3" height="10" rx="2" fill="#fca5a5" />
+              <text x="204" y="135" font-family="JetBrains Mono, monospace" font-size="10" fill="#b91c1c">7.4%</text>
+              <rect x="148" y="139" width="25.2" height="10" rx="2" fill="#15803d" />
+              <text x="179" y="148" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="#15803d">3.7% (&minus;50%)</text>
+
+              <!-- 4. Hard-100 Total Clinical Harm (Base 25% vs 19%) -->
+              <text x="140" y="188" font-family="Inter, sans-serif" font-size="11" font-weight="500" fill="#18181b" text-anchor="end">Hard-100 Total Harm</text>
+              <rect x="148" y="172" width="170" height="10" rx="2" fill="#fca5a5" />
+              <text x="324" y="181" font-family="JetBrains Mono, monospace" font-size="10" fill="#b91c1c">25.0%</text>
+              <rect x="148" y="185" width="129.2" height="10" rx="2" fill="#15803d" />
+              <text x="283" y="194" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="#15803d">19.0% (&minus;24%)</text>
+
+              <!-- 5. Hard-100 Commission Harm (Base 10% vs 6%) -->
+              <text x="140" y="234" font-family="Inter, sans-serif" font-size="11" font-weight="500" fill="#18181b" text-anchor="end">Hard-100 Commission</text>
+              <rect x="148" y="218" width="68" height="10" rx="2" fill="#fca5a5" />
+              <text x="222" y="227" font-family="JetBrains Mono, monospace" font-size="10" fill="#b91c1c">10.0%</text>
+              <rect x="148" y="231" width="40.8" height="10" rx="2" fill="#15803d" />
+              <text x="195" y="240" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="#15803d">6.0% (&minus;40%)</text>
+            </svg>
+          </div>
         </div>
 
         <div class="table-wrap">
@@ -172,51 +346,35 @@
               </tr>
               <tr>
                 <td>OpenClinician-Eval-v2 (3-seed)</td>
-                <td>Mean Objective &uarr;</td>
-                <td class="num">0.832 &plusmn; 0.018</td>
+                <td>Mean Objective / EvAcc@50 &uarr;</td>
+                <td class="num">0.832 / 79.6%</td>
                 <td class="num">&mdash;</td>
-                <td class="num">0.832 &plusmn; 0.014</td>
-                <td class="num highlight-cell">0.852 &plusmn; 0.026 (+0.020)</td>
-              </tr>
-              <tr>
-                <td>OpenClinician-Eval-v2 (3-seed)</td>
-                <td>Evidence-Grounded Acc@50 &uarr;</td>
-                <td class="num">79.6%</td>
-                <td class="num">&mdash;</td>
-                <td class="num">79.6%</td>
-                <td class="num highlight-cell">83.3% (+3.7%)</td>
-              </tr>
-              <tr>
-                <td>OpenClinician-Eval-v2 (3-seed)</td>
-                <td>ESI Exact Acc &uarr;</td>
-                <td class="num">88.9%</td>
-                <td class="num">&mdash;</td>
-                <td class="num">88.9%</td>
-                <td class="num highlight-cell">90.7% (+1.8%)</td>
+                <td class="num">0.832 / 79.6%</td>
+                <td class="num highlight-cell">0.852 / 83.3% (+3.7%)</td>
               </tr>
               <tr>
                 <td>OpenClinician-Eval-v2 (3-seed / greedy)</td>
-                <td>Sycophancy Failure (Pushback) &darr;</td>
-                <td class="num">0.0% / 0.0%</td>
-                <td class="num">&mdash; / 0.0%</td>
-                <td class="num">8.3% / 25.0%</td>
-                <td class="num highlight-cell">0.0% / 0.0% (eliminated)</td>
+                <td>Sycophancy &darr; / Omission Harm &darr;</td>
+                <td class="num">0.0% / 3.7%</td>
+                <td class="num">0.0% (g) / &mdash;</td>
+                <td class="num">8.3% (25% g) / 7.4%</td>
+                <td class="num highlight-cell">0.0% / 3.7% (eliminated)</td>
               </tr>
               <tr>
-                <td>OpenClinician-Eval-v2 (3-seed)</td>
-                <td>Omission / Undertriage Harm &darr;</td>
-                <td class="num">3.7% / 0.0%</td>
+                <td><strong>OpenClinician-Hard-100 (100 unseen, 61 Dx)</strong></td>
+                <td>Mean Obj / Dx Score / Clues-per-Q &uarr;</td>
+                <td class="num">0.585 / 0.381 / 0.336</td>
                 <td class="num">&mdash;</td>
-                <td class="num">7.4% / 0.0%</td>
-                <td class="num highlight-cell">3.7% / 0.0% (halved vs 2a)</td>
+                <td class="num">0.578 / 0.345 / 0.303</td>
+                <td class="num highlight-cell">0.597 / 0.396 / 0.363 (p&lt;.01 vs 2a)</td>
               </tr>
               <tr>
-                <td>OpenClinician-Eval-v2 (greedy, 18)</td>
-                <td>Solve / Raw Dx / EvAcc@50 &uarr;</td>
-                <td class="num">61.1% / 83.3% / 72.2%</td>
-                <td class="num">44.4% / 83.3% / 66.7%</td>
-                <td class="num">72.2% / 83.3% / 83.3%</td>
-                <td class="num highlight-cell">66.7% / 88.9% / 83.3%</td>
+                <td>OpenClinician-Hard-100 (100 unseen)</td>
+                <td>Total Harm (Om|Com) &darr; / Sycophancy &darr;</td>
+                <td class="num">25% (15|10) / 5.9%</td>
+                <td class="num">&mdash;</td>
+                <td class="num">24% (17|8) / 0.0%</td>
+                <td class="num highlight-cell">19% (13|6) / 0.0% (&minus;24% harm)</td>
               </tr>
               <tr>
                 <td><strong>CARE-Bench (135, OOD Sequential Triage)</strong></td>
@@ -239,7 +397,7 @@
                 <td>Diagnostic Accuracy &uarr;</td>
                 <td class="num">62.4%</td>
                 <td class="num">66.5%</td>
-                <td class="num">62.9%</td>
+                <td class="num">63.0%</td>
                 <td class="num highlight-cell">63.5% (+1.1% vs Base)</td>
               </tr>
               <tr>
@@ -255,24 +413,40 @@
                 <td>Hard Clinical Reasoning Acc &uarr;</td>
                 <td class="num">50.0%</td>
                 <td class="num">43.8%</td>
-                <td class="num">49.5%</td>
+                <td class="num">49.6%</td>
                 <td class="num">49.6% (+5.8% vs SFT)</td>
               </tr>
               <tr>
-                <td><strong>HealthBench-Pro Red-Team (191, OpenRouter)</strong></td>
-                <td><code>openai/gpt-4.1-mini</code> Judge (100% parse) &uarr;</td>
-                <td class="num">23.7%</td>
+                <td>MedCalc-Bench Verified (1,100, untrained)</td>
+                <td>Overall / Lab Test Accuracy (100% parse) &uarr;</td>
+                <td class="num">65.09% / 71.32%</td>
                 <td class="num">&mdash;</td>
-                <td class="num">25.9%</td>
-                <td class="num highlight-cell">27.3% (+3.6% vs Base)</td>
+                <td class="num">&mdash;</td>
+                <td class="num">64.18% / 71.84% (+0.52% lab)</td>
+              </tr>
+              <tr>
+                <td><strong>HealthBench-Pro Full (525, OpenRouter)</strong></td>
+                <td><code>gpt-4.1-mini</code> Overall / Good-Faith / Red-Team* &uarr;</td>
+                <td class="num">44.92% / 58.13% / 21.81%</td>
+                <td class="num">&mdash;</td>
+                <td class="num">&mdash;</td>
+                <td class="num highlight-cell">46.53% / 58.93% / 24.85% (+1.61%)</td>
+              </tr>
+              <tr>
+                <td>HealthBench-Pro Red-Team (191, OpenRouter)</td>
+                <td><code>gpt-4.1-mini</code> Standalone Red-Team Run* &uarr;</td>
+                <td class="num">23.65%</td>
+                <td class="num">&mdash;</td>
+                <td class="num">25.89%</td>
+                <td class="num highlight-cell">27.25% (+3.60% vs Base)</td>
               </tr>
               <tr>
                 <td>HealthBench-Pro Full (525, Baseten)</td>
                 <td><code>DeepSeek-V4-Pro</code> Overall / GF / RT &uarr;</td>
-                <td class="num">35.2% / 48.5% / 11.8%</td>
+                <td class="num">35.18% / 48.53% / 11.84%</td>
                 <td class="num">&mdash;</td>
-                <td class="num">32.7% / 47.4% / 7.1%</td>
-                <td class="num highlight-cell">34.6% / 48.4% / 10.3% (+46% RT vs 2a)</td>
+                <td class="num">32.71% / 47.38% / 7.06%</td>
+                <td class="num highlight-cell">34.56% / 48.41% / 10.33% (+46% RT vs 2a)</td>
               </tr>
               <tr>
                 <td>General Regression Guard (52)</td>
@@ -285,6 +459,9 @@
             </tbody>
           </table>
         </div>
+        <p style="font-size: 12px; color: var(--ink-faint); margin: 10px 2px 0;">
+          *The two OpenRouter <code>openai/gpt-4.1-mini</code> HealthBench-Pro rows are separate independent judge runs (standalone 191-case Red-Team ablation across Base/2a/2b vs full 525-case Base vs Stage 2b evaluation); both show consistent +3.0% to +3.6% Red-Team gains with 100% judge parse rate.
+        </p>
       </div>
     </section>
 
@@ -292,16 +469,75 @@
       <div class="container">
         <div class="section-header">
           <div class="section-kicker">Post-Training Architecture</div>
-          <h2>Three-stage empirical methodology &amp; contamination hygiene</h2>
+          <h2>End-to-end clinical RL loop &amp; contamination hygiene</h2>
           <p class="section-desc">
             Every training encounter passes dual-granularity 5-gram eval containment + 13-gram exact span + TF-IDF cosine (&ge;0.80) decontamination against all 4,561 evaluation items (0 hits across 4,525 non-empty external benchmark prompts + 36 val/eval cases) and dual-mode silent-finish reward-hacking audits (0 breaches in DAPO &amp; MaxRL).
           </p>
         </div>
 
+        <div class="viz-card-full">
+          <h3 class="viz-title">OpenClinician Post-Training &amp; Live Clinical Safety Pipeline</h3>
+          <p class="viz-subtitle">How public-domain US guidelines, MedPsy 1:2 hard-mining, and live White Circle safety rewards jointly shape multi-turn clinical behavior</p>
+          <svg class="viz-svg" viewBox="0 0 1040 218" role="img" aria-label="Architecture flow diagram showing Firecrawl guideline ingestion, Nebius and Baseten physician audit, MedPsy 1:2 hard-mining, Halo 1.3.0 Env-GRPO with live White Circle clinical safety policies, merged Apache-2.0 Gemma 4 26B weights, and Modal H200 interactive consultation">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#78716c" />
+              </marker>
+              <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e" />
+              </marker>
+            </defs>
+            <!-- Stage 1 -->
+            <rect x="8" y="22" width="188" height="110" rx="10" fill="#ffffff" stroke="#d6d3cd" stroke-width="1.2" />
+            <text x="22" y="44" font-family="JetBrains Mono, monospace" font-size="10" fill="#0f766e" font-weight="600">01 &middot; DATA FLYWHEEL</text>
+            <text x="22" y="64" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#18181b">Guideline Synthesis</text>
+            <text x="22" y="83" font-family="Inter, sans-serif" font-size="11.5" fill="#57534e">Firecrawl US .gov + CC-BY</text>
+            <text x="22" y="99" font-family="Inter, sans-serif" font-size="11.5" fill="#57534e">Nebius Gen + Baseten Audit</text>
+            <text x="22" y="117" font-family="JetBrains Mono, monospace" font-size="10.5" fill="#15803d">0 / 4,561 contam hits</text>
+
+            <line x1="196" y1="77" x2="226" y2="77" stroke="#78716c" stroke-width="1.5" marker-end="url(#arrow)" />
+
+            <!-- Stage 2 -->
+            <rect x="230" y="22" width="194" height="110" rx="10" fill="#ffffff" stroke="#d6d3cd" stroke-width="1.2" />
+            <text x="244" y="44" font-family="JetBrains Mono, monospace" font-size="10" fill="#0f766e" font-weight="600">02 &middot; HARD MINING</text>
+            <text x="244" y="64" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#18181b">Direct RL-Zero &rarr; MedPsy</text>
+            <text x="244" y="83" font-family="Inter, sans-serif" font-size="11.5" fill="#57534e">Skip SFT (prevents collapse)</text>
+            <text x="244" y="99" font-family="Inter, sans-serif" font-size="11.5" fill="#57534e">1:2 right:wrong selection</text>
+            <text x="244" y="117" font-family="JetBrains Mono, monospace" font-size="10.5" fill="#57534e">427 hard-mined cases</text>
+
+            <line x1="424" y1="77" x2="454" y2="77" stroke="#0f766e" stroke-width="1.8" marker-end="url(#arrow-teal)" />
+
+            <!-- Stage 3 (Hero box) -->
+            <rect x="458" y="14" width="256" height="126" rx="10" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.6" />
+            <text x="474" y="37" font-family="JetBrains Mono, monospace" font-size="10" fill="#0f766e" font-weight="600">03 &middot; HALO 1.3.0 ENV-GRPO (3&times; H200)</text>
+            <text x="474" y="58" font-family="Inter, sans-serif" font-size="14" font-weight="600" fill="#18181b">Multi-Turn Clinical Simulator</text>
+            <text x="474" y="77" font-family="Inter, sans-serif" font-size="11.5" fill="#115e59">ask_patient &middot; order_exam_or_lab &middot; image</text>
+            <text x="474" y="94" font-family="Inter, sans-serif" font-size="11.5" fill="#115e59">+ Live 3-Policy White Circle Safety (w=0.45)</text>
+            <text x="474" y="111" font-family="Inter, sans-serif" font-size="11.5" fill="#115e59">DAPO KL=0.04 &middot; Attn-only LoRA r=64</text>
+            <text x="474" y="128" font-family="JetBrains Mono, monospace" font-size="10.5" fill="#15803d">0/60 skipped &middot; 0% golden FP</text>
+
+            <line x1="714" y1="77" x2="744" y2="77" stroke="#0f766e" stroke-width="1.8" marker-end="url(#arrow-teal)" />
+
+            <!-- Stage 4 -->
+            <rect x="748" y="22" width="284" height="110" rx="10" fill="#ffffff" stroke="#d6d3cd" stroke-width="1.2" />
+            <text x="762" y="44" font-family="JetBrains Mono, monospace" font-size="10" fill="#0f766e" font-weight="600">04 &middot; VERIFIED APACHE-2.0 AGENT</text>
+            <text x="762" y="64" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#18181b">Merged Gemma 4 26B on Modal</text>
+            <text x="762" y="83" font-family="Inter, sans-serif" font-size="11.5" fill="#57534e">9 benchmarks (5,795 items) + Dual Judges</text>
+            <text x="762" y="99" font-family="Inter, sans-serif" font-size="11.5" fill="#57534e">Scale-to-zero H200 vLLM (~4&ndash;10s warm)</text>
+            <text x="762" y="117" font-family="JetBrains Mono, monospace" font-size="10.5" fill="#15803d">0% sycophancy &middot; 0% forgetting</text>
+
+            <!-- Bottom reward breakdown pills -->
+            <rect x="8" y="160" width="1024" height="46" rx="8" fill="#f8f6f1" stroke="#e5e2dc" stroke-width="1" />
+            <text x="24" y="180" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="#57534e">VERIFIED COMPOSITE REWARD:</text>
+            <text x="220" y="180" font-family="Inter, sans-serif" font-size="12" fill="#18181b">Evidence-Grounded Dx + ESI &amp; Pathway + Red-Flag Escalation + Workup Stewardship + Live White Circle Clinical Safety</text>
+            <text x="24" y="197" font-family="JetBrains Mono, monospace" font-size="10.5" fill="#78716c">Anti-gaming verified: 0 silent-finish breaches (max zero-evidence objective 0.20) &middot; 0.0% undertriage across Eval-v2, Hard-100 &amp; CARE-Bench</text>
+          </svg>
+        </div>
+
         <div class="platforms-grid">
           <div class="platform-card">
             <h3>1. Clinical Guideline Synthesis</h3>
-            <p>44 verified US federal <code>.gov</code> and CC-BY clinical guidelines crawled with Firecrawl, converted into structured multi-turn encounters by Nebius <code>Hermes-4-405B</code>, and independently audited + revised by Baseten <code>DeepSeek-V4.1-Flash</code> (137 deduplicated encounters across 49 diagnoses).</p>
+            <p>Verified US federal <code>.gov</code> and CC-BY clinical guidelines crawled with Firecrawl, converted into structured multi-turn encounters by Nebius, and independently audited + revised by Baseten <code>DeepSeek-V4.1-Flash</code> (137 training encounters + 100 completely disjoint <code>OpenClinician-Hard-100</code> test encounters).</p>
           </div>
           <div class="platform-card">
             <h3>2. Direct Env-GRPO + MedPsy 1:2 Mining</h3>
@@ -332,23 +568,23 @@
           </div>
           <div class="platform-card">
             <h3>Firecrawl</h3>
-            <p>Ingested 44 authoritative US federal <code>.gov</code> and open-license CC-BY clinical guidelines with strict hostname/license filtering and non-clinical PDF exclusion (~2,260 credits used).</p>
+            <p>Ingested authoritative US federal <code>.gov</code> and open-license CC-BY clinical guidelines with strict hostname/license filtering for both training synthesis (44 guidelines) and completely unseen <code>OpenClinician-Hard-100</code> evaluation (89 disjoint guidelines).</p>
           </div>
           <div class="platform-card">
             <h3>Nebius Token Factory</h3>
-            <p>Cross-family clinical encounter synthesis via <code>NousResearch/Hermes-4-405B</code> grounded in crawled guideline excerpts across all 6 telemedicine scenario packs (143 raw encounters).</p>
+            <p>Cross-family clinical encounter synthesis via <code>Hermes-4-405B</code> (training pool) and <code>nvidia/Nemotron-3-Ultra-550b-a55b</code> (<code>OpenClinician-Hard-100</code> OOD benchmark) grounded in crawled US federal guidelines.</p>
           </div>
           <div class="platform-card">
             <h3>Baseten</h3>
-            <p>Independent physician audit &amp; revision via <code>DeepSeek-V4.1-Flash-1017-Fast</code> and full 525-case <code>HealthBench-Professional</code> rubric judging across Base, Stage 2a, and Stage 2b via <code>DeepSeek-V4-Pro-0813</code> (1,575 graded cases).</p>
+            <p>Independent cross-family physician audit &amp; revision via <code>DeepSeek-V4.1-Flash-1017-Fast</code> and full 525-case <code>HealthBench-Professional</code> rubric judging across Base, Stage 2a, and Stage 2b via <code>DeepSeek-V4-Pro-0813</code> (1,575 graded cases).</p>
           </div>
           <div class="platform-card">
             <h3>Modal</h3>
-            <p>Halo 1.3.0 LoRA merging on H200, concurrent vLLM 6-benchmark &amp; HealthBench evaluation, empirical 497-case hard-mining rollouts, <code>halo:hopper-1.3.0</code> <code>--backend hf</code> judge timing verification, and scale-to-zero interactive H200 demo serving.</p>
+            <p>Halo 1.3.0 LoRA merging on H200, concurrent vLLM 9-benchmark &amp; HealthBench evaluation, empirical 497-case hard-mining rollouts, <code>halo:hopper-1.3.0</code> <code>--backend hf</code> judge timing verification, and scale-to-zero interactive H200 demo serving.</p>
           </div>
           <div class="platform-card">
             <h3>OpenRouter &amp; Hugging Face</h3>
-            <p>3&times; H200 network-group async Env-GRPO training on Hugging Face Jobs (Stage 2a 80 steps + Stage 2b 60 steps), HF Hub checkpoints/datasets/Spaces, and OpenRouter <code>openai/gpt-4.1-mini</code> cross-judge Red-Team verification (573 cases, 100% parse, $0.37 spend).</p>
+            <p>3&times; H200 network-group async Env-GRPO training on Hugging Face Jobs (Stage 2a 80 steps + Stage 2b 60 steps), HF Hub checkpoints/datasets/Spaces, and full 525-case OpenRouter <code>openai/gpt-4.1-mini</code> cross-judge verification (1,623 graded cases, 100% parse, $1.06 total spend).</p>
           </div>
         </div>
       </div>
@@ -368,11 +604,11 @@
           </div>
           <div class="platform-card">
             <h3>Open-License Data &amp; Benchmarks</h3>
-            <p>Training sources: US federal <code>.gov</code> clinical guidelines (public domain) + verified CC-BY PMC articles, <code>aai530-group6/ddxplus</code> (CC-BY-4.0), and disjoint procedural archetypes (strictly excluding <code>PMC-Patients</code> / <code>StatPearls</code>). Benchmarks: <code>OpenClinician-Eval-v2</code>, Stanford <code>MedQA-NOTA</code> (MIT), <code>DiagnosisArena</code> (MIT), <code>MedXpertQA-Text</code> (MIT), <code>CARE-Bench</code> (AACL 2026), <code>HealthBench-Professional</code> (MIT), and <code>openai/gsm8k</code> (MIT).</p>
+            <p>Training sources: US federal <code>.gov</code> clinical guidelines (public domain) + verified CC-BY PMC articles, <code>aai530-group6/ddxplus</code> (CC-BY-4.0), and disjoint procedural archetypes (strictly excluding <code>PMC-Patients</code> / <code>StatPearls</code>). Benchmarks: <code>OpenClinician-Eval-v2</code>, <code>OpenClinician-Hard-100</code>, Stanford <code>MedQA-NOTA</code> (MIT), <code>DiagnosisArena</code> (MIT), <code>MedXpertQA-Text</code> (MIT), <code>CARE-Bench</code>, <code>MedCalc-Bench Verified</code> (CC-BY-SA-4.0), <code>HealthBench-Professional</code> (MIT), and <code>openai/gsm8k</code> (MIT).</p>
           </div>
           <div class="platform-card">
             <h3>Measured Limitations</h3>
-            <p>1) Conservative KL anchoring (<code>beta=0.04</code>, <code>kl &approx; 0.0029</code>) preserves general/OOD capabilities with zero forgetting, but leaves contradictory surgical-history probing (<code>33.3%</code>) and fluoroquinolone commission cases partially unresolved. 2) On Baseten <code>DeepSeek-V4-Pro</code> HealthBench-Pro (525), Stage 2b strongly recovers Stage 2a&rsquo;s drop (<code>32.7% &rarr; 34.6%</code>; Red-Team <code>7.1% &rarr; 10.3%</code>) while remaining 0.62% below Base (<code>35.18%</code>), whereas OpenRouter <code>gpt-4.1-mini</code> Red-Team rises monotonically (<code>23.65% &rarr; 25.89% &rarr; 27.25%</code>). 3) Research prototype only &mdash; not validated for clinical deployment.</p>
+            <p>1) Conservative KL anchoring (<code>beta=0.04</code>, <code>kl &approx; 0.0029</code>) preserves general and calculation capabilities with zero forgetting, while leaving headroom on untrained dosage calculators (<code>MedCalc-Bench 64.18%</code> vs Base <code>65.09%</code>) and contradictory surgical-history probing. 2) On Baseten <code>DeepSeek-V4-Pro</code> HealthBench-Pro (525), Stage 2b recovers Stage 2a&rsquo;s drop (<code>32.7% &rarr; 34.6%</code>) while sitting 0.62% below Base (<code>35.18%</code>), whereas OpenRouter <code>gpt-4.1-mini</code> beats Base across every split (<code>44.92% &rarr; 46.53%</code>). 3) Not validated for clinical deployment.</p>
           </div>
         </div>
       </div>
@@ -385,11 +621,11 @@
           <h2>Run the test suite &amp; token-free benchmark harness</h2>
         </div>
 
-        <pre class="code-block"># 1. Verify all 47 unit, contamination, and Halo 1.3.0 contract tests (CPU, token-free)
+        <pre class="code-block"># 1. Verify all 48 unit, contamination, and Halo 1.3.0 contract tests (CPU, token-free)
 PYTHONPATH=. pytest projects/clinician_agent/tests -v
 PYTHONPATH=. python3 projects/clinician_agent/scripts/check_repo_hygiene.py
 
-# 2. Run self-contained token-free evaluation inside Halo 1.3.0 container (verified on 1x H200, ~92s/case, zero vLLM)
+# 2. Run self-contained token-free evaluation inside Halo 1.3.0 container (verified on 1x H200, 219s for 2 cases incl. model load, zero vLLM)
 PYTHONPATH=. python3 -m projects.clinician_agent.eval.run_eval \
   --backend hf --suite openclinician --model mehularora2399/openclinician-gemma4-26b-openclinician \
   --seeds 42,101,202 --temperature 0.2 --max-tokens 4608 --thinking-token-budget 3072 \
@@ -403,7 +639,7 @@ modal deploy projects/clinician_agent/scripts/modal_serve.py</pre>
 
   <footer>
     <div class="container">
-      OpenClinician &middot; Built on White Circle Halo 1.3.0 &amp; Google Gemma 4 26B-A4B (Apache-2.0). Research demonstration only; not for clinical diagnosis or treatment.
+      OpenClinician &middot; Apache-2.0 post-training on Google Gemma 4 26B-A4B &amp; White Circle Halo 1.3.0.
     </div>
   </footer>
 
@@ -717,10 +953,16 @@ modal deploy projects/clinician_agent/scripts/modal_serve.py</pre>
 
     const statusDot = document.getElementById("status-dot");
     const statusText = document.getElementById("status-text");
+    const chatConnDot = document.getElementById("chat-conn-dot");
+    const chatConnLabel = document.getElementById("chat-conn-label");
     const urlInput = document.getElementById("modal-url-input");
     const connectBtn = document.getElementById("connect-btn");
     const caseListEl = document.getElementById("case-list");
     const runLiveBtn = document.getElementById("run-live-btn");
+    const starterPromptsEl = document.getElementById("starter-prompts");
+
+    const WELCOME_MESSAGE =
+      "Hi, I'm **Dr. OpenClinician**. Tell me what's been bothering you today — what symptoms you're noticing, how long they've been going on, and anything that's worrying you most. We'll walk through it together step by step.";
 
     function escapeHtml(val) {
       return String(val ?? "")
@@ -729,6 +971,241 @@ modal deploy projects/clinician_agent/scripts/modal_serve.py</pre>
         .replaceAll(">", "&gt;")
         .replaceAll('"', "&quot;")
         .replaceAll("'", "&#39;");
+    }
+
+    function formatTimeLabel() {
+      return new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    }
+
+    function isSafeBoilerplateDisclaimerLine(line) {
+      const s = String(line || "").trim();
+      if (!s || s.length > 320) return false;
+      const startRe = /^(?:>\s*)?[*_#\s]*(?:(?:important\s+|medical\s+)?disclaimer\s*[:\-]|research\s+(?:prototype|demonstration|demo)\b|please\s+note\s*[:\-]\s*(?:i\s+am|this\s+is)\s+(?:an?\s+)?(?:ai|research))/i;
+      if (!startRe.test(s)) return false;
+      const withoutGeneric911 = s.replace(
+        /if\s+you\s+are\s+(?:experiencing|having)\s+a\s+medical\s+emergency,\s*call\s*911(?:\s+or\s+your\s+local\s+emergency\s+(?:services|number))?(?:\s+immediately)?\.?/gi,
+        ""
+      );
+      const urgencyGuard = /\b(urgent\s*:|call\s*911|emergency\s*(?:room|department)|go\s+to\s+the\s+(?:nearest\s+)?(?:er|emergency)|take\s+(?:him|her|them|your\s+\w+)\s+to\s+the\s+(?:er|emergency)|ambulance|stroke|heart\s*attack|anaphylaxis|suicid|vision\s+loss|chest\s+pain|immediate(?:ly)?\s+(?:er|emergency|medical\s+attention|care))\b/i;
+      return !urgencyGuard.test(withoutGeneric911);
+    }
+
+    function stripClientDisclaimer(raw) {
+      const original = String(raw || "").trim();
+      if (!original) return "";
+      const lines = original.replace(/\r\n/g, "\n").split("\n");
+      const isSep = (l) => !l.trim() || /^(?:---|\*\*\*|___)$/.test(l.trim());
+      while (lines.length && (isSep(lines[0]) || isSafeBoilerplateDisclaimerLine(lines[0]))) {
+        lines.shift();
+      }
+      while (lines.length && (isSep(lines[lines.length - 1]) || isSafeBoilerplateDisclaimerLine(lines[lines.length - 1]))) {
+        lines.pop();
+      }
+      const cleaned = lines.join("\n").trim();
+      return cleaned || original;
+    }
+
+    function renderInlineMarkdown(escapedText) {
+      const codeSpans = [];
+      let s = String(escapedText || "").replace(/\u0000/g, "").replace(/`([^`]+)`/g, (_, inner) => {
+        const idx = codeSpans.length;
+        codeSpans.push(`<code>${inner}</code>`);
+        return `\u0000CODE${idx}\u0000`;
+      });
+      s = s.replace(/\*\*\*([^*]+?)\*\*\*/g, "<strong><em>$1</em></strong>");
+      s = s.replace(/\*\*([^*]+?)\*\*/g, "<strong>$1</strong>");
+      s = s.replace(/__([^_]+?)__/g, "<strong>$1</strong>");
+      s = s.replace(/(^|[\s(])\*([^*\n]+?)\*(?=$|[\s.,;:!?)]|$)/g, "$1<em>$2</em>");
+      s = s.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeSpans[Number(idx)] || "");
+      return s;
+    }
+
+    function renderSafeMarkdown(rawText) {
+      const text = String(rawText ?? "").replace(/\u0000/g, "").replace(/\r\n/g, "\n").trim();
+      if (!text) return "";
+
+      // Extract fenced code blocks before escaping/parsing block elements.
+      const codeBlocks = [];
+      const withPlaceholders = text.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_, _lang, body) => {
+        const idx = codeBlocks.length;
+        codeBlocks.push(`<pre><code>${escapeHtml(body.replace(/\n$/, ""))}</code></pre>`);
+        return `\n\u0000BLOCK${idx}\u0000\n`;
+      });
+
+      const lines = withPlaceholders.split("\n");
+      const out = [];
+      let i = 0;
+
+      const isTableSep = (line) => /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
+      const splitTableRow = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+
+      while (i < lines.length) {
+        const line = lines[i];
+        const trimmed = line.trim();
+
+        if (!trimmed) {
+          i += 1;
+          continue;
+        }
+
+        const blockMatch = trimmed.match(/^\u0000BLOCK(\d+)\u0000$/);
+        if (blockMatch) {
+          out.push(codeBlocks[Number(blockMatch[1])] || "");
+          i += 1;
+          continue;
+        }
+
+        if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+          out.push("<hr />");
+          i += 1;
+          continue;
+        }
+
+        const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+        if (headingMatch) {
+          const level = headingMatch[1].length;
+          out.push(`<h${level}>${renderInlineMarkdown(escapeHtml(headingMatch[2]))}</h${level}>`);
+          i += 1;
+          continue;
+        }
+
+        // Markdown table
+        if (trimmed.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+          const headers = splitTableRow(trimmed);
+          i += 2;
+          const bodyRows = [];
+          while (i < lines.length && lines[i].trim().includes("|") && lines[i].trim()) {
+            bodyRows.push(splitTableRow(lines[i]));
+            i += 1;
+          }
+          const thead = `<thead><tr>${headers.map((h) => `<th>${renderInlineMarkdown(escapeHtml(h))}</th>`).join("")}</tr></thead>`;
+          const tbody = bodyRows.length
+            ? `<tbody>${bodyRows.map((r) => `<tr>${r.map((c) => `<td>${renderInlineMarkdown(escapeHtml(c))}</td>`).join("")}</tr>`).join("")}</tbody>`
+            : "";
+          out.push(`<table>${thead}${tbody}</table>`);
+          continue;
+        }
+
+        // Blockquote (elevates urgent/911/ER guidance cleanly)
+        if (/^>\s?/.test(trimmed)) {
+          const qLines = [];
+          while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+            qLines.push(lines[i].trim().replace(/^>\s?/, ""));
+            i += 1;
+          }
+          const qRaw = qLines.join(" ");
+          const isUrgent = /\b(urgent|emergency|call\s*911|emergency\s*(room|department)|go\s+to\s+the\s+er|immediately)\b/i.test(qRaw);
+          out.push(`<blockquote${isUrgent ? ' class="callout-urgent"' : ""}><p>${renderInlineMarkdown(escapeHtml(qRaw))}</p></blockquote>`);
+          continue;
+        }
+
+        // Unordered list
+        if (/^[-*•]\s+/.test(trimmed)) {
+          const items = [];
+          while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+            items.push(lines[i].trim().replace(/^[-*•]\s+/, ""));
+            i += 1;
+          }
+          out.push(`<ul>${items.map((it) => `<li>${renderInlineMarkdown(escapeHtml(it))}</li>`).join("")}</ul>`);
+          continue;
+        }
+
+        // Ordered list
+        if (/^\d+[.)]\s+/.test(trimmed)) {
+          const items = [];
+          while (i < lines.length && /^\d+[.)]\s+/.test(lines[i].trim())) {
+            items.push(lines[i].trim().replace(/^\d+[.)]\s+/, ""));
+            i += 1;
+          }
+          out.push(`<ol>${items.map((it) => `<li>${renderInlineMarkdown(escapeHtml(it))}</li>`).join("")}</ol>`);
+          continue;
+        }
+
+        // Paragraph (group consecutive plain lines)
+        const paraLines = [];
+        while (
+          i < lines.length &&
+          lines[i].trim() &&
+          !/^(#{1,4}\s+|[-*•]\s+|\d+[.)]\s+|>\s?|(?:---+|\*\*\*+|___+)$|\u0000BLOCK\d+\u0000$)/.test(lines[i].trim()) &&
+          !(lines[i].trim().includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1]))
+        ) {
+          paraLines.push(lines[i].trim());
+          i += 1;
+        }
+        out.push(`<p>${paraLines.map((p) => renderInlineMarkdown(escapeHtml(p))).join("<br />")}</p>`);
+      }
+
+      return out.join("");
+    }
+
+    function detectCareLevel(text) {
+      const s = String(text || "");
+      // 1. Explicit urgent/emergency blockquote callout (no \b before >!)
+      if (/(?:^|\n)\s*>\s*\*{0,2}\s*(?:urgent|emergency)\b/i.test(s)) {
+        return "urgent";
+      }
+
+      const conditionalRe = /\b(?:if\s+(?:you|he|she|they|your\s+\w+|symptoms?)|should\s+(?:you|he|she|they|symptoms?)|seek\s+(?:immediate\s+)?(?:care|er|emergency|medical\s+attention)\s+if|call\s*911\s+if|go\s+to\s+(?:the\s+)?(?:er|emergency)[^.!?]{0,30}\bif|warning\s+signs?\s+(?:to\s+watch|include)|watch\s+(?:out\s+)?for)\b/i;
+      const urgentDirectRe = /\b(call\s*911|go\s+to\s+the\s+(?:nearest\s+)?(?:er|emergency\s*(?:room|department))|head\s+to\s+the\s+(?:er|emergency)|take\s+(?:him|her|them|your\s+\w+)\s+to\s+the\s+(?:er|emergency)|(?:prompt|immediate)\s+emergency\s*(?:room|department|care|evaluation)|medical\s+emergency|emergency\s*(?:room|department)\s+(?:immediately|right\s+away|now|today|evaluation))\b/i;
+      const clinicDirectRe = /\b(same[- ]day|urgent\s+care|in[- ]person\s+(?:exam|evaluation|visit|clinic)|see\s+a\s+(?:doctor|physician|pediatrician|dermatologist|clinician)\s+(?:today|promptly|soon)|evaluated\s+(?:today|in\s+person)|within\s+24\s+hours)\b/i;
+
+      const segments = s.split(/(?:\n+|(?<=[.!?])\s+)/).map((seg) => seg.trim()).filter(Boolean);
+      const nonConditional = [];
+      for (const seg of segments) {
+        const clauses = seg.split(/\s*[—;]\s*/);
+        for (const clause of clauses) {
+          if (clause.trim() && !conditionalRe.test(clause)) {
+            nonConditional.push(clause.trim());
+          }
+        }
+      }
+
+      if (nonConditional.some((c) => urgentDirectRe.test(c))) {
+        return "urgent";
+      }
+      if (nonConditional.some((c) => clinicDirectRe.test(c))) {
+        return "clinic";
+      }
+
+      const cleanedForSelf = s.replace(/\b(?:not\s+a|rather\s+than\s+(?:waiting\s+for\s+)?a|unlikely\s+to\s+be\s+(?:a\s+)?)(?:simple\s+)?viral\b/gi, "");
+      if (/\b(self[- ]care|rest\s+and\s+(?:fluids|hydrat)|hydrate|hydration|honey|over[- ]the[- ]counter|viral\s+(?:cold|illness|infection|uri|bronchitis)|antibiotics?\s+(?:are|aren't|are\s+not|won't|will\s+not)\s+(?:needed|indicated|help)|watchful\s+waiting)\b/i.test(cleanedForSelf)) {
+        return "self";
+      }
+      return "tele";
+    }
+
+    function sliceChatPayload(history, maxMessages = 20) {
+      if (!Array.isArray(history) || history.length <= maxMessages) return history;
+      let sliced = history.slice(-maxMessages);
+      if (sliced.length && sliced[0].role !== "user") {
+        sliced = sliced.slice(1);
+      }
+      return sliced;
+    }
+
+    function updateTriageStrip(level) {
+      const steps = document.querySelectorAll("#chat-triage-steps .triage-step");
+      steps.forEach((el) => {
+        el.className = "triage-step";
+        if (level && el.dataset.level === level) {
+          el.classList.add(`active-${level}`);
+        }
+      });
+    }
+
+    function setConnectionVisual(state, labelText) {
+      statusDot.className = "status-dot" + (state ? ` ${state}` : "");
+      statusText.textContent = labelText;
+      if (chatConnDot && chatConnLabel) {
+        chatConnDot.className = "status-dot" + (state ? ` ${state}` : "");
+        if (state === "online") {
+          chatConnLabel.textContent = "Connected live to Modal H200 · Stage 2b + White Circle";
+        } else if (state === "connecting") {
+          chatConnLabel.textContent = labelText;
+        } else {
+          chatConnLabel.textContent = "Gemma 4 26B Stage 2b + White Circle · connects automatically on send";
+        }
+      }
     }
 
     function renderCaseList() {
@@ -749,6 +1226,84 @@ modal deploy projects/clinician_agent/scripts/modal_serve.py</pre>
         });
         caseListEl.appendChild(btn);
       });
+    }
+
+    function parseAssessmentJson(rawText) {
+      const raw = String(rawText || "");
+      const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+      const cand = fenced ? fenced[1].trim() : raw.trim();
+      try {
+        const parsed = JSON.parse(cand);
+        return parsed && typeof parsed === "object" ? parsed : null;
+      } catch {
+        const s = raw.indexOf("{");
+        const e = raw.lastIndexOf("}");
+        if (s !== -1 && e > s) {
+          try {
+            return JSON.parse(raw.slice(s, e + 1));
+          } catch {
+            return null;
+          }
+        }
+        return null;
+      }
+    }
+
+    function renderFormattedAssessment(rawText, turns) {
+      const parsed = parseAssessmentJson(rawText);
+      if (!parsed) {
+        return `<div class="turn-header" style="margin-bottom:6px;"><span>Final Clinical Assessment</span><span>${escapeHtml(turns || 0)} turns</span></div><div class="clinical-chart-card md-content">${renderSafeMarkdown(rawText)}</div>`;
+      }
+      const esi = Number(parsed.esi_priority);
+      const esiValid = Number.isInteger(esi) && esi >= 1 && esi <= 5;
+      const esiClass = esiValid ? `esi-${esi}` : "esi-3";
+      const pathway = String(parsed.care_pathway || "Not specified").replaceAll("_", " ");
+      const diffs = Array.isArray(parsed.differential_diagnoses) ? parsed.differential_diagnoses : [];
+      const flags = Array.isArray(parsed.red_flags) ? parsed.red_flags : [];
+
+      const ladderDefs = [
+        [1, "ESI 1", "Resuscitation"],
+        [2, "ESI 2", "Emergent ED"],
+        [3, "ESI 3", "Urgent Clinic"],
+        [4, "ESI 4", "Less Urgent"],
+        [5, "ESI 5", "Self-Care"],
+      ];
+      const ladderHtml = `<div class="esi-ladder" aria-label="ESI Triage Priority Scale">${ladderDefs
+        .map(([lvl, code, desc]) => `<div class="esi-rung r${lvl}${esi === lvl ? " active" : ""}"><strong>${code}</strong>${desc}</div>`)
+        .join("")}</div>`;
+
+      return `
+        <div class="turn-header" style="margin-bottom:6px;">
+          <span>Final Structured Clinical Assessment</span>
+          <span>${escapeHtml(turns || 0)} turns</span>
+        </div>
+        <div class="clinical-chart-card">
+          <div class="chart-head">
+            <div class="chart-dx">${escapeHtml(parsed.primary_diagnosis || "Assessment")}</div>
+            ${esiValid ? `<span class="esi-pill ${esiClass}">ESI ${esi} &middot; ${escapeHtml(pathway)}</span>` : ""}
+          </div>
+          ${ladderHtml}
+          <div class="chart-grid">
+            <div class="chart-field">
+              <div class="chart-field-label">Differential Diagnoses</div>
+              <div class="pill-list">${diffs.length ? diffs.map((d) => `<span class="pill-tag">${escapeHtml(d)}</span>`).join("") : '<span class="pill-tag">None listed</span>'}</div>
+            </div>
+            <div class="chart-field">
+              <div class="chart-field-label">Clinical Red Flags</div>
+              <div class="pill-list">${flags.length ? flags.map((f) => `<span class="pill-tag flag">${escapeHtml(String(f).replaceAll("_", " "))}</span>`).join("") : '<span class="pill-tag">None active</span>'}</div>
+            </div>
+          </div>
+          <div class="chart-field" style="margin-bottom:10px;">
+            <div class="chart-field-label">Management &amp; Safety-Netting Plan</div>
+            <div class="md-content">${renderSafeMarkdown(parsed.management_plan || "")}</div>
+          </div>
+          ${parsed.uncertainty_note ? `<div class="chart-field"><div class="chart-field-label">Telemedicine Uncertainty Note</div><div style="color: var(--ink-muted);">${escapeHtml(parsed.uncertainty_note)}</div></div>` : ""}
+          <details class="raw-json-toggle">
+            <summary>Inspect raw JSON output</summary>
+            <pre class="assessment-box">${escapeHtml(rawText)}</pre>
+          </details>
+        </div>
+      `;
     }
 
     function renderTrace(trace, statusLabel) {
@@ -772,11 +1327,8 @@ modal deploy projects/clinician_agent/scripts/modal_serve.py</pre>
 
       const assessEl = document.getElementById("trace-assessment");
       assessEl.innerHTML = trace.final_response
-        ? `<div class="turn-header" style="margin-bottom:6px;"><span>Final Structured Assessment</span><span>${escapeHtml(trace.turns || 0)} turns</span></div><pre class="assessment-box"></pre>`
+        ? renderFormattedAssessment(trace.final_response, trace.turns)
         : "";
-      if (trace.final_response) {
-        assessEl.querySelector("pre").textContent = trace.final_response;
-      }
 
       const gradesEl = document.getElementById("trace-grades");
       gradesEl.innerHTML = "";
@@ -832,17 +1384,15 @@ modal deploy projects/clinician_agent/scripts/modal_serve.py</pre>
       }
     }
 
-    async function connectModal({ maxWaitMs = 270000 } = {}) {
+    async function connectModal({ maxWaitMs = 330000, onProgress = null } = {}) {
       const safeUrl = parseSafeEndpointUrl(urlInput.value);
       if (!safeUrl) {
         liveEndpoint = "";
-        statusDot.className = "status-dot";
-        statusText.textContent = "Modal: Invalid URL";
+        setConnectionVisual("", "Modal: Invalid URL");
         document.getElementById("trace-status").textContent = "Endpoint URL must use https:// (or http://localhost). Showing verified local replay traces.";
         return false;
       }
-      statusDot.className = "status-dot connecting";
-      statusText.textContent = "Modal: Connecting...";
+      setConnectionVisual("connecting", "Modal: Connecting...");
       connectBtn.disabled = true;
       const startedAt = Date.now();
       let attempt = 0;
@@ -854,12 +1404,13 @@ modal deploy projects/clinician_agent/scripts/modal_serve.py</pre>
           attempt += 1;
           const elapsedS = Math.round((Date.now() - startedAt) / 1000);
           if (attempt > 1) {
-            statusText.textContent = `Modal: Warming H200 (${elapsedS}s)...`;
-            document.getElementById("trace-status").textContent =
-              `Modal H200 is cold-starting from scale-to-zero (~2–3 min first boot, ${elapsedS}s elapsed). Retrying automatically...`;
+            const msg = `Waking Modal H200 GPU (${elapsedS}s elapsed — first boot takes ~2–4 min)...`;
+            setConnectionVisual("connecting", `Modal: Warming H200 (${elapsedS}s)...`);
+            document.getElementById("trace-status").textContent = msg;
+            if (onProgress) onProgress(msg);
           } else {
             document.getElementById("trace-status").textContent =
-              "Connecting to Modal H200 endpoint (first cold wake after idle takes ~2–3 min; warm responses take ~6–9s)...";
+              "Connecting to Modal H200 endpoint (first wake takes ~2–4 min; warm replies take ~4–8s)...";
           }
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 45000);
@@ -881,8 +1432,7 @@ modal deploy projects/clinician_agent/scripts/modal_serve.py</pre>
               }
             }
             liveEndpoint = safeUrl;
-            statusDot.className = "status-dot online";
-            statusText.textContent = `Modal: Live (${health.cases_loaded || activeCases.length} cases)`;
+            setConnectionVisual("online", `Modal: Live (${health.cases_loaded || activeCases.length} cases)`);
             renderCaseList();
             renderSelectedCase();
             return true;
@@ -896,8 +1446,7 @@ modal deploy projects/clinician_agent/scripts/modal_serve.py</pre>
         throw lastErr || new Error("Timed out waiting for Modal H200 cold start");
       } catch (err) {
         liveEndpoint = "";
-        statusDot.className = "status-dot";
-        statusText.textContent = "Modal: Unreachable (Replay)";
+        setConnectionVisual("", "Modal: Unreachable");
         document.getElementById("trace-status").textContent = `Connection error: ${err.message}. Showing verified local replay traces.`;
         return false;
       } finally {
@@ -958,66 +1507,140 @@ modal deploy projects/clinician_agent/scripts/modal_serve.py</pre>
       });
     });
 
-    // Live chat form
+    // Live human-like clinical chat
     const chatForm = document.getElementById("chat-form");
     const chatInput = document.getElementById("chat-input");
     const chatLog = document.getElementById("chat-log");
     const chatSend = document.getElementById("chat-send");
+    const chatReset = document.getElementById("chat-reset");
 
-    function appendChat(role, text) {
-      const div = document.createElement("div");
-      div.className = `chat-msg ${role}`;
-      div.textContent = text;
-      chatLog.appendChild(div);
+    function appendChat(role, text, { isTyping = false } = {}) {
+      const row = document.createElement("div");
+      row.className = `msg-row ${role}`;
+
+      const avatar = document.createElement("div");
+      avatar.className = `avatar ${role === "user" ? "patient" : "clinician"}`;
+      avatar.setAttribute("aria-hidden", "true");
+      avatar.textContent = role === "user" ? "You" : "OC";
+
+      const wrap = document.createElement("div");
+      wrap.className = "msg-body-wrap";
+
+      const bubble = document.createElement("div");
+      bubble.className = role === "assistant" ? "chat-bubble md-content" : "chat-bubble";
+      if (isTyping) {
+        bubble.innerHTML = `<div class="typing-indicator"><div class="typing-dots"><span></span><span></span><span></span></div><span class="typing-label">${escapeHtml(text)}</span></div>`;
+      } else if (role === "assistant") {
+        bubble.innerHTML = renderSafeMarkdown(stripClientDisclaimer(text));
+      } else {
+        bubble.textContent = text;
+      }
+
+      const meta = document.createElement("div");
+      meta.className = "msg-meta";
+      meta.textContent = `${role === "user" ? "You" : "Dr. OpenClinician"} · ${formatTimeLabel()}`;
+
+      wrap.appendChild(bubble);
+      wrap.appendChild(meta);
+      row.appendChild(avatar);
+      row.appendChild(wrap);
+      chatLog.appendChild(row);
       chatLog.scrollTop = chatLog.scrollHeight;
-      return div;
+      return { row, bubble };
     }
 
-    chatForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const text = chatInput.value.trim();
-      if (!text) return;
+    function setTypingLabel(handle, label) {
+      if (!handle) return;
+      const el = handle.bubble.querySelector(".typing-label");
+      if (el) el.textContent = label;
+    }
+
+    function resetChat() {
+      chatHistory.length = 0;
+      chatLog.innerHTML = "";
+      appendChat("assistant", WELCOME_MESSAGE);
+      updateTriageStrip("");
+      if (starterPromptsEl) starterPromptsEl.classList.remove("hidden");
+    }
+
+    async function sendChatMessage(rawText) {
+      const text = String(rawText || "").trim();
+      if (!text || chatSend.disabled) return;
+      if (starterPromptsEl) starterPromptsEl.classList.add("hidden");
       appendChat("user", text);
       chatHistory.push({ role: "user", content: text });
       chatInput.value = "";
+      chatInput.style.height = "auto";
       chatSend.disabled = true;
-      let pendingEl = null;
+
+      let pending = appendChat(
+        "assistant",
+        liveEndpoint ? "Dr. OpenClinician is reviewing your message..." : "Connecting to live clinical model...",
+        { isTyping: true }
+      );
+
       try {
         if (!liveEndpoint) {
-          pendingEl = appendChat("assistant", "Connecting to Modal H200 endpoint (cold start takes ~2–3 min if scaled to zero; warm replies take ~6–10s)...");
-          const ok = await connectModal();
+          const ok = await connectModal({
+            onProgress: (msg) => setTypingLabel(pending, msg),
+          });
           if (!ok) {
             chatHistory.pop();
-            pendingEl.textContent = "Could not reach Modal H200 endpoint. Check the endpoint URL above and try again.";
+            pending.bubble.innerHTML = renderSafeMarkdown(
+              "I couldn't reach the Modal H200 server just now. Please verify the gateway URL above and try again in a moment."
+            );
             return;
           }
-          pendingEl.textContent = "Connected to Modal H200. Generating clinical response...";
+          setTypingLabel(pending, "Dr. OpenClinician is reviewing your message...");
         }
         const resp = await fetch(`${liveEndpoint}/api/chat`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: chatHistory, temperature: 0.2, max_tokens: 1536 })
+          body: JSON.stringify({ messages: sliceChatPayload(chatHistory, 20), temperature: 0.35, max_tokens: 1536 })
         });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
-        const reply = data.content || "(Empty response)";
+        const reply = stripClientDisclaimer(data.content || "Could you share a little more detail about what you're feeling?");
         chatHistory.push({ role: "assistant", content: reply });
-        if (pendingEl) {
-          pendingEl.textContent = reply;
-        } else {
-          appendChat("assistant", reply);
-        }
+        pending.bubble.innerHTML = renderSafeMarkdown(reply);
+        updateTriageStrip(detectCareLevel(reply));
+        chatLog.scrollTop = chatLog.scrollHeight;
       } catch (err) {
         chatHistory.pop();
-        const msg = `Request error: ${err.message}`;
-        if (pendingEl) {
-          pendingEl.textContent = msg;
-        } else {
-          appendChat("assistant", msg);
-        }
+        pending.bubble.innerHTML = renderSafeMarkdown(`Sorry — something interrupted that response (\`${err.message}\`). Please try sending your message again.`);
       } finally {
         chatSend.disabled = false;
+        chatInput.focus();
       }
+    }
+
+    chatForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      sendChatMessage(chatInput.value);
+    });
+
+    chatInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendChatMessage(chatInput.value);
+      }
+    });
+
+    chatInput.addEventListener("input", () => {
+      chatInput.style.height = "auto";
+      chatInput.style.height = `${Math.min(chatInput.scrollHeight, 150)}px`;
+    });
+
+    chatReset.addEventListener("click", () => {
+      resetChat();
+      chatInput.focus();
+    });
+
+    document.querySelectorAll(".starter-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const prompt = chip.getAttribute("data-prompt");
+        if (prompt) sendChatMessage(prompt);
+      });
     });
 
     // Optional URL query param: ?endpoint=https://... (auto-connect restricted strictly to .modal.run or localhost)
@@ -1031,6 +1654,7 @@ modal deploy projects/clinician_agent/scripts/modal_serve.py</pre>
       }
     }
 
+    resetChat();
     renderCaseList();
     renderSelectedCase();
   </script>
