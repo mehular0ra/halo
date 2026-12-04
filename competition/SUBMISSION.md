@@ -10,7 +10,6 @@ update this file in the same commit as the manifest, and state no number here th
 - Category (optimization tracks): N/A (post-training track)
 - Reference row (optimization tracks): N/A (post-training track)
 - Best-use tracks: `white-circle`, `firecrawl`, `modal`, `baseten`, `nebius`, `openrouter`
-- Team lead: `@mehular0ra`
 - Branch of the public fork that holds the final code: `work`
 
 ## What changed and why

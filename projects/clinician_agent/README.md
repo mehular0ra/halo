@@ -1,6 +1,6 @@
 # OpenClinician — Multi-Turn Clinical Telemedicine Agent (`ft-gemma`, v2)
 
-**Halo Competition (Dec 1–10, 2026)** · **Track:** `ft-gemma` (`google/gemma-4-26B-A4B-it`) · **Team Lead:** `@mehular0ra`
+**Halo Competition (Dec 1–10, 2026)** · **Track:** `ft-gemma` (`google/gemma-4-26B-A4B-it`)
 
 ## Goal
 
