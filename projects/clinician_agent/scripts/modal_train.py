@@ -973,7 +973,7 @@ if modal is not None:
         image=gguf_image,
         cpu=16.0,
         memory=65536,
-        ephemeral_disk=180 * 1024,
+        ephemeral_disk=524288,
         volumes={"/mnt/halo": volume},
         secrets=[modal.Secret.from_name("huggingface-secret")],
         timeout=2 * 3600,
