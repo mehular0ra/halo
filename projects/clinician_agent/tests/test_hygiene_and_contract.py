@@ -109,7 +109,8 @@ def test_training_configs_respect_halo_130_invariants_and_no_test_size_resplit()
     ):
         txt = (cfg_dir / name).read_text(encoding="utf-8")
         assert "\ntest_size:" not in txt, f"Config {name} must not set test_size (leaks val into train)"
-        assert "attn_implementation: sdpa" in txt
+        expected_attn = "attn_implementation: eager" if "_e4b_" in name else "attn_implementation: sdpa"
+        assert expected_attn in txt, f"Config {name} must specify {expected_attn!r}"
         assert "moe_balancing: none" in txt
         assert "save_only_model: true" in txt
 

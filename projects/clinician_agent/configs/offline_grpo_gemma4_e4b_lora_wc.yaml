@@ -12,7 +12,7 @@ moe_balancing: none
 chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja
 force_chat_template: true
 pad_token: <pad>
-attn_implementation: sdpa
+attn_implementation: eager
 
 # --- Parallelism (1x H200) ---
 expert_parallel_size: 1

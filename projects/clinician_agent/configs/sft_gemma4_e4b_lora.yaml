@@ -22,8 +22,8 @@ tools_field: tools
 expert_parallel_size: 1
 fsdp_reshard_after_forward: false
 
-# --- Attention & sequence ---
-attn_implementation: sdpa
+# --- Attention & sequence (Gemma4AudioModel in E4B requires eager attention in transformers 5.x) ---
+attn_implementation: eager
 packing: true
 max_length: 8192
 
