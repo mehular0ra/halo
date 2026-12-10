@@ -33,7 +33,9 @@ def test_submission_yaml_validates_strict_nested_schema_and_self_contained_eval(
     assert errors == [], f"Unexpected errors: {errors}"
     assert base_commit == "e4048dd7cbbfbc71dacf58281fa0f9063675af9f"
     assert data["track"] == "ft-gemma"
-    assert data["final_review"] is False
+    assert isinstance(data["final_review"], bool)
+    assert data["final_review"] is True
+    assert data["writeup"].startswith("https://")
     assert data["extra"]["model"] == "google/gemma-4-26B-A4B-it"
 
     # BLOCK-5: finetune.eval_command must be self-contained (--backend hf, no localhost server, /tmp output).
